@@ -14,3 +14,12 @@
 - `src-tauri/src/diagnostics.rs` redacts API keys, Bearer tokens, environment secret assignments, and `$HOME` paths before storing or exporting diagnostic logs.
 - Interactive server-initiated approval/input requests (`commandExecution`, `fileChange`, `permissions`, `userInput`, `mcpElicitation`, `dynamicToolCall`) always require explicit user response via `respond_approval`.
 - No OAuth tokens or conversation transcripts are duplicated in WebView storage (`localStorage`/`sessionStorage`).
+
+## Vulnerability Disclosure
+
+Security vulnerabilities must be reported privately via **GitHub Security Advisories (GHSA)** rather than public issues:
+
+- https://github.com/Noir-0x63/codex-desktop-ui/security/advisories/new
+
+Supported versions, disclosure scope (`in-scope` / `out-of-scope`), and reporting guidelines are defined in [SECURITY.md](../SECURITY.md).
+

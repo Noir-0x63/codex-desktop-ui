@@ -971,4 +971,84 @@ describe("CodexAppStore extended protocol & steering", () => {
     });
     expect(store.activeThread.turns.map((t) => t.id)).toEqual(["turn-ext-1"]);
   });
+
+  it("reconciles local-steer-* placeholder in-place without duplicating steered user messages", async () => {
+    const mockedInvoke = vi.mocked(invoke);
+    mockedInvoke.mockReset();
+
+    const store = new CodexAppStore();
+    store.activeThread = {
+      summary: makeSummary("t-steer-dup"),
+      turns: [
+        {
+          id: "turn-s1",
+          rootTurnId: null,
+          state: "running",
+          items: [
+            {
+              kind: "userMessage",
+              id: "srv-user-1",
+              text: "first prompt",
+              attachments: [],
+              startedAtMs: 1000,
+            },
+            {
+              kind: "reasoning",
+              id: "rs-1",
+              summary: ["Checking layout"],
+              content: [],
+              startedAtMs: 1001,
+              completedAtMs: 1050,
+            },
+          ],
+          diff: null,
+          planSteps: [],
+          planExplanation: null,
+          errorMessage: null,
+          startedAt: 1000,
+          completedAt: null,
+          durationMs: null,
+        },
+      ],
+    };
+
+    mockedInvoke.mockImplementationOnce(async () => {
+      store.handleStreamEvent({
+        event: "itemStarted",
+        threadId: "t-steer-dup",
+        turnId: "turn-s1",
+        item: {
+          kind: "userMessage",
+          id: "srv-user-2",
+          text: "pero el estilo esta bien",
+          attachments: [],
+          startedAtMs: 1100,
+        },
+      });
+      return undefined;
+    });
+
+    const ok = await store.sendMessage("pero el estilo esta bien", []);
+    expect(ok).toBe(true);
+
+    store.handleStreamEvent({
+      event: "itemCompleted",
+      threadId: "t-steer-dup",
+      turnId: "turn-s1",
+      item: {
+        kind: "userMessage",
+        id: "srv-user-2",
+        text: "pero el estilo esta bien",
+        attachments: [],
+        startedAtMs: 1100,
+      },
+    });
+
+    const items = store.activeThread.turns[0]?.items ?? [];
+    expect(items.map((i) => ({ id: i.id, kind: i.kind }))).toEqual([
+      { id: "srv-user-1", kind: "userMessage" },
+      { id: "rs-1", kind: "reasoning" },
+      { id: "srv-user-2", kind: "userMessage" },
+    ]);
+  });
 });

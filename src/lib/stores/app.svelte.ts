@@ -86,6 +86,10 @@ function normalizeCompletedItem(incoming: TurnItem, existing: TurnItem | undefin
   }
 }
 
+function isLocalUserPlaceholder(id: string): boolean {
+  return id.startsWith("local-user-") || id.startsWith("local-steer-");
+}
+
 function upsertTurnItem(items: TurnItem[], incoming: TurnItem, markCompleted = false): TurnItem[] {
   const exactIdx = items.findIndex((i) => i.id === incoming.id);
   const existing = exactIdx >= 0 ? items[exactIdx] : undefined;
@@ -98,7 +102,15 @@ function upsertTurnItem(items: TurnItem[], incoming: TurnItem, markCompleted = f
   }
 
   if (item.kind === "userMessage") {
-    const localIdx = items.findIndex((i) => i.id.startsWith("local-user-"));
+    let localIdx = items.findIndex(
+      (i) =>
+        i.kind === "userMessage" &&
+        isLocalUserPlaceholder(i.id) &&
+        i.text.trim() === item.text.trim(),
+    );
+    if (localIdx < 0) {
+      localIdx = items.findIndex((i) => isLocalUserPlaceholder(i.id));
+    }
     if (localIdx >= 0) {
       const next = [...items];
       next[localIdx] = item;
@@ -697,25 +709,31 @@ export class CodexAppStore {
     const active = this.activeTurn;
     if (active && this.activeThread) {
       this.sendingTurn = true;
+      const threadId = this.activeThread.summary.id;
+      const localSteerId = `local-steer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticSteerItem: TurnItem = {
+        kind: "userMessage",
+        id: localSteerId,
+        text: trimmed,
+        attachments: attachments.map((a) => a.name ?? a.path),
+        startedAtMs: Date.now(),
+      };
+      active.items = [...active.items, optimisticSteerItem];
       try {
         await invoke("steer_turn", {
-          threadId: this.activeThread.summary.id,
+          threadId,
           expectedTurnId: active.id,
           text: trimmed,
           attachments,
         });
-        active.items = [
-          ...active.items,
-          {
-            kind: "userMessage",
-            id: `local-steer-${Date.now()}`,
-            text: trimmed,
-            attachments: attachments.map((a) => a.name ?? a.path),
-            startedAtMs: Date.now(),
-          },
-        ];
+        const history = this.promptHistoryByThread[threadId] ?? [];
+        if (trimmed) {
+          this.promptHistoryByThread[threadId] = [...history, trimmed].slice(-50);
+        }
+        this.draftsByThread[threadId] = "";
         return true;
       } catch (e) {
+        active.items = active.items.filter((i) => i.id !== localSteerId);
         this.uiError = parseUiError(e);
         return false;
       } finally {

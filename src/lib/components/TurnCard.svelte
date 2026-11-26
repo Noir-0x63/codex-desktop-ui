@@ -28,12 +28,19 @@
     return "Working...";
   });
 
-  let userItems = $derived(turn.items.filter((i) => i.kind === "userMessage"));
-  let agentItems = $derived(turn.items.filter((i) => i.kind !== "userMessage"));
+  let firstUserItemIndex = $derived(turn.items.findIndex((i) => i.kind === "userMessage"));
 </script>
 
 <article class="turn-card" aria-label={`Turn ${index + 1}`}>
-  {#each userItems as item (item.id)}
+  {#if turn.planSteps.length > 0 && firstUserItemIndex < 0}
+    <ToolCallCard
+      planSteps={turn.planSteps}
+      planExplanation={turn.planExplanation}
+      turnActive={isActive}
+    />
+  {/if}
+
+  {#each turn.items as item, idx (item.id)}
     {#if item.kind === "userMessage"}
       <div class="user-bubble">
         <div class="user-text">{item.text}</div>
@@ -45,19 +52,14 @@
           </div>
         {/if}
       </div>
-    {/if}
-  {/each}
-
-  {#if turn.planSteps.length > 0}
-    <ToolCallCard
-      planSteps={turn.planSteps}
-      planExplanation={turn.planExplanation}
-      turnActive={isActive}
-    />
-  {/if}
-
-  {#each agentItems as item (item.id)}
-    {#if item.kind === "agentMessage"}
+      {#if turn.planSteps.length > 0 && idx === firstUserItemIndex}
+        <ToolCallCard
+          planSteps={turn.planSteps}
+          planExplanation={turn.planExplanation}
+          turnActive={isActive}
+        />
+      {/if}
+    {:else if item.kind === "agentMessage"}
       <div class="agent-block">
         <MarkdownBlock content={item.text} collapsible={true} />
       </div>

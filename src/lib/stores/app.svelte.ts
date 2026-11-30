@@ -12,6 +12,7 @@ import type {
   ExperimentalFeatureEntry,
   FuzzyFileResult,
   McpServerStatusEntry,
+  MediaPreviewTarget,
   ModelOption,
   SkillMetadata,
   StreamEvent,
@@ -185,7 +186,9 @@ export class CodexAppStore {
 
   sidebarOpen = $state(true);
   activityOpen = $state(false);
-  activityTab = $state<"timeline" | "diffs" | "files" | "subagents" | "debug">("diffs");
+  activityTab = $state<"timeline" | "diffs" | "files" | "preview" | "subagents" | "debug">("diffs");
+  previewFilePath = $state<string | null>(null);
+  mediaPreview = $state<MediaPreviewTarget | null>(null);
   commandPaletteOpen = $state(false);
   settingsOpen = $state(false);
   diagnosticsOpen = $state(false);
@@ -715,7 +718,7 @@ export class CodexAppStore {
         kind: "userMessage",
         id: localSteerId,
         text: trimmed,
-        attachments: attachments.map((a) => a.name ?? a.path),
+        attachments: attachments.map((a) => a.path || a.name || "").filter(Boolean),
         startedAtMs: Date.now(),
       };
       active.items = [...active.items, optimisticSteerItem];
@@ -787,7 +790,7 @@ export class CodexAppStore {
           kind: "userMessage",
           id: `local-user-${Date.now()}`,
           text: trimmed,
-          attachments: attachments.map((a) => a.name ?? a.path),
+          attachments: attachments.map((a) => a.path || a.name || "").filter(Boolean),
           startedAtMs: Date.now(),
         };
 
@@ -855,6 +858,69 @@ export class CodexAppStore {
     } catch (e) {
       this.uiError = parseUiError(e);
     }
+  }
+
+  async readLocalFileDataUrl(path: string, mimeType: string): Promise<string | null> {
+    const resolved =
+      path.startsWith("/") || !this.settings.activeProject
+        ? path
+        : `${this.settings.activeProject.replace(/\/+$/, "")}/${path}`;
+    try {
+      const res = await this.callRpc<{ dataBase64: string }>("fs/readFile", { path: resolved });
+      if (!res?.dataBase64) return null;
+      return `data:${mimeType};base64,${res.dataBase64}`;
+    } catch {
+      return null;
+    }
+  }
+
+  async openLocalMedia(path: string, title?: string): Promise<void> {
+    const clean = path.trim();
+    if (!clean) return;
+    const ext = clean.split(".").pop()?.toLowerCase() ?? "";
+    const mimeByExt: Record<string, { kind: MediaPreviewTarget["kind"]; mime: string }> = {
+      png: { kind: "image", mime: "image/png" },
+      jpg: { kind: "image", mime: "image/jpeg" },
+      jpeg: { kind: "image", mime: "image/jpeg" },
+      webp: { kind: "image", mime: "image/webp" },
+      gif: { kind: "image", mime: "image/gif" },
+      svg: { kind: "image", mime: "image/svg+xml" },
+      mp3: { kind: "audio", mime: "audio/mpeg" },
+      wav: { kind: "audio", mime: "audio/wav" },
+      ogg: { kind: "audio", mime: "audio/ogg" },
+      m4a: { kind: "audio", mime: "audio/mp4" },
+      mp4: { kind: "video", mime: "video/mp4" },
+      webm: { kind: "video", mime: "video/webm" },
+      pdf: { kind: "pdf", mime: "application/pdf" },
+    };
+    const matched = mimeByExt[ext];
+    if (!matched) {
+      this.openPreviewFile(clean);
+      return;
+    }
+    const isDataOrHttp = clean.startsWith("data:") || clean.startsWith("https:") || clean.startsWith("http:");
+    const src = isDataOrHttp ? clean : await this.readLocalFileDataUrl(clean, matched.mime);
+    if (!src) {
+      this.uiError = {
+        code: "media_read_failed",
+        message: `Could not read media file: ${clean}`,
+        recoveryHint: "Verify the file still exists on disk.",
+        recoverable: true,
+      };
+      return;
+    }
+    this.mediaPreview = {
+      kind: matched.kind,
+      src,
+      title: title ?? clean.split("/").pop() ?? clean,
+      subtitle: isDataOrHttp ? null : clean,
+    };
+  }
+
+  openPreviewFile(path: string): void {
+    this.previewFilePath = path;
+    this.activityTab = "preview";
+    this.activityOpen = true;
   }
 
   async callRpc<T = unknown>(method: string, params: unknown = null): Promise<T> {

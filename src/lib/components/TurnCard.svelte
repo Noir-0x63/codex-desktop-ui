@@ -1,6 +1,7 @@
 <script lang="ts">
   import { appStore } from "../stores/app.svelte";
   import type { TurnRecord } from "../types/domain";
+  import { basename } from "../utils/format";
   import ConfirmModal from "./ConfirmModal.svelte";
   import Icon from "./Icon.svelte";
   import MarkdownBlock from "./MarkdownBlock.svelte";
@@ -47,7 +48,14 @@
         {#if item.attachments.length > 0}
           <div class="user-attachments">
             {#each item.attachments as att}
-              <span class="att-chip">{att}</span>
+              <button
+                type="button"
+                class="att-chip"
+                title={att}
+                onclick={() => void appStore.openLocalMedia(att, basename(att))}
+              >
+                {basename(att)}
+              </button>
             {/each}
           </div>
         {/if}
@@ -160,6 +168,15 @@
     color: var(--text-secondary);
     background: var(--accent-muted);
     border: 1px solid var(--border-subtle);
+    cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .att-chip:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
   }
 
   .agent-block {

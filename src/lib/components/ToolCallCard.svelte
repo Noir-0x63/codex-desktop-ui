@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { appStore } from "../stores/app.svelte";
   import type { PlanStepEntry, TurnItem } from "../types/domain";
   import { parseUnifiedDiff } from "../utils/diff";
-  import { formatDurationMs } from "../utils/format";
+  import { basename, formatDurationMs } from "../utils/format";
   import DiffViewer from "./DiffViewer.svelte";
   import Icon from "./Icon.svelte";
   import MarkdownBlock from "./MarkdownBlock.svelte";
@@ -23,6 +24,100 @@
   let userToggled = $state<boolean | null>(null);
   let outputViewportEl = $state<HTMLPreElement | null>(null);
   let stickOutputBottom = $state(true);
+  let loadedGenImageUrl = $state<string | null>(null);
+
+  function isPreviewablePath(path: string): boolean {
+    const ext = path.split(".").pop()?.toLowerCase() ?? "";
+    return ext === "html" || ext === "htm" || ext === "svg" || ext === "md";
+  }
+
+  function formatImageResultUrl(raw: string | null | undefined): string | null {
+    if (!raw) return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (trimmed.startsWith("data:") || trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+      return trimmed;
+    }
+    return `data:image/png;base64,${trimmed}`;
+  }
+
+  let generatedImageSrc = $derived.by(() => {
+    if (!item || item.kind !== "imageGeneration") return null;
+    return formatImageResultUrl(item.result) ?? loadedGenImageUrl;
+  });
+
+  $effect(() => {
+    if (!item || item.kind !== "imageGeneration") return;
+    if (item.result || !item.savedPath || loadedGenImageUrl) return;
+    const saved = item.savedPath;
+    const ext = saved.split(".").pop()?.toLowerCase() ?? "png";
+    const mime =
+      ext === "jpg" || ext === "jpeg"
+        ? "image/jpeg"
+        : ext === "webp"
+          ? "image/webp"
+          : ext === "gif"
+            ? "image/gif"
+            : ext === "svg"
+              ? "image/svg+xml"
+              : "image/png";
+    void appStore.readLocalFileDataUrl(saved, mime).then((url) => {
+      if (url) loadedGenImageUrl = url;
+    });
+  });
+
+  interface WebEvidenceView {
+    actionLabel: string | null;
+    queries: string[];
+    actionUrl: string | null;
+    pattern: string | null;
+    results: Array<{ title: string; url: string | null; snippet: string | null }>;
+  }
+
+  let webEvidence = $derived.by<WebEvidenceView | null>(() => {
+    if (!item || item.kind !== "webSearch") return null;
+    const act =
+      item.action && typeof item.action === "object"
+        ? (item.action as Record<string, unknown>)
+        : null;
+    const actionType = typeof act?.type === "string" ? act.type : null;
+    const queries = Array.isArray(act?.queries)
+      ? act.queries.filter((q): q is string => typeof q === "string" && q.trim().length > 0)
+      : [];
+    const actionUrl = typeof act?.url === "string" ? act.url : null;
+    const pattern = typeof act?.pattern === "string" ? act.pattern : null;
+    const rawResults = Array.isArray(item.results) ? item.results : [];
+    const results: Array<{ title: string; url: string | null; snippet: string | null }> = [];
+    for (const r of rawResults) {
+      if (!r || typeof r !== "object") continue;
+      const obj = r as Record<string, unknown>;
+      const url =
+        typeof obj.url === "string"
+          ? obj.url
+          : typeof obj.link === "string"
+            ? obj.link
+            : null;
+      const title =
+        typeof obj.title === "string"
+          ? obj.title
+          : typeof obj.name === "string"
+            ? obj.name
+            : url ?? "Source";
+      const snippet =
+        typeof obj.snippet === "string"
+          ? obj.snippet
+          : typeof obj.summary === "string"
+            ? obj.summary
+            : typeof obj.text === "string"
+              ? obj.text
+              : null;
+      results.push({ title, url, snippet });
+    }
+    if (!actionType && queries.length === 0 && !actionUrl && !pattern && results.length === 0) {
+      return null;
+    }
+    return { actionLabel: actionType, queries, actionUrl, pattern, results };
+  });
 
   function isStatusRunning(status: string): boolean {
     const s = status.toLowerCase();
@@ -328,6 +423,26 @@
           {#if isFileChangeRunning}
             <span class="live-dot" aria-hidden="true"></span>
           {/if}
+          {#if fileChangeStats.files.length === 1 && fileChangeStats.files[0] && isPreviewablePath(fileChangeStats.files[0].path)}
+            <span
+              role="button"
+              tabindex="0"
+              class="file-preview-pill"
+              onclick={(e) => {
+                e.stopPropagation();
+                appStore.openPreviewFile(fileChangeStats.files[0]!.path);
+              }}
+              onkeydown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  appStore.openPreviewFile(fileChangeStats.files[0]!.path);
+                }
+              }}
+            >
+              Preview
+            </span>
+          {/if}
           {#if fileChangeStats.totalAdd > 0 || fileChangeStats.totalDel > 0}
             <span class="meta-mono">+{fileChangeStats.totalAdd} -{fileChangeStats.totalDel}</span>
           {/if}
@@ -344,9 +459,20 @@
               {#each fileChangeStats.files as f}
                 <div class="file-compact-row">
                   <span class="file-compact-path">{f.path}</span>
-                  {#if f.additions > 0 || f.deletions > 0}
-                    <span class="meta-mono">+{f.additions} -{f.deletions}</span>
-                  {/if}
+                  <div class="file-compact-actions">
+                    {#if isPreviewablePath(f.path)}
+                      <button
+                        type="button"
+                        class="file-preview-pill"
+                        onclick={() => appStore.openPreviewFile(f.path)}
+                      >
+                        Preview
+                      </button>
+                    {/if}
+                    {#if f.additions > 0 || f.deletions > 0}
+                      <span class="meta-mono">+{f.additions} -{f.deletions}</span>
+                    {/if}
+                  </div>
                 </div>
               {/each}
             </div>
@@ -415,10 +541,88 @@
       </div>
     </div>
   {:else if item.kind === "webSearch"}
-    <div class="inline-activity">
-      <Icon name="search" size={13} />
-      <span class="inline-activity-text">Searched <span class="inline-emph">{item.query}</span></span>
-    </div>
+    {#if webEvidence}
+      <div class="tool-card">
+        <button
+          type="button"
+          class="tool-card-head"
+          onclick={toggleSimple}
+          aria-expanded={simpleExpanded}
+        >
+          <span class="head-left">
+            <span class="tool-icon"><Icon name="search" size={13} /></span>
+            <span class="tool-title">
+              Web <span class="inline-emph">{item.query || webEvidence.actionUrl || "search"}</span>
+            </span>
+          </span>
+          <span class="head-right">
+            {#if webEvidence.results.length > 0}
+              <span class="meta-mono">
+                {webEvidence.results.length} source{webEvidence.results.length === 1 ? "" : "s"}
+              </span>
+            {:else if webEvidence.actionLabel}
+              <span class="meta-mono">{webEvidence.actionLabel}</span>
+            {/if}
+            <span class="chevron-wrap" class:rotated={simpleExpanded}>
+              <Icon name="chevron-right" size={13} />
+            </span>
+          </span>
+        </button>
+
+        <div class="collapse-grid" class:open={simpleExpanded}>
+          <div class="collapse-inner">
+            <div class="cmd-body">
+              {#if webEvidence.queries.length > 0}
+                <div class="web-queries">
+                  {#each webEvidence.queries as q}
+                    <span class="web-query-chip">{q}</span>
+                  {/each}
+                </div>
+              {/if}
+              {#if webEvidence.actionUrl}
+                <button
+                  type="button"
+                  class="web-source-link"
+                  onclick={() => void appStore.openExternalLink(webEvidence.actionUrl!)}
+                >
+                  {webEvidence.actionUrl}
+                </button>
+              {/if}
+              {#if webEvidence.pattern}
+                <div class="cmd-cwd">pattern: {webEvidence.pattern}</div>
+              {/if}
+              {#if webEvidence.results.length > 0}
+                <div class="web-results">
+                  {#each webEvidence.results as res, rIdx (rIdx)}
+                    <div class="web-result-row">
+                      {#if res.url}
+                        <button
+                          type="button"
+                          class="web-source-link"
+                          onclick={() => void appStore.openExternalLink(res.url!)}
+                        >
+                          {res.title}
+                        </button>
+                      {:else}
+                        <div class="web-source-title">{res.title}</div>
+                      {/if}
+                      {#if res.snippet}
+                        <div class="web-source-snippet">{res.snippet}</div>
+                      {/if}
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </div>
+          </div>
+        </div>
+      </div>
+    {:else}
+      <div class="inline-activity">
+        <Icon name="search" size={13} />
+        <span class="inline-activity-text">Searched <span class="inline-emph">{item.query}</span></span>
+      </div>
+    {/if}
   {:else if item.kind === "collabAgentCall"}
     {@const hasPrompt = Boolean(item.prompt)}
     <div class="tool-card" class:running={isCollabRunning}>
@@ -547,10 +751,14 @@
       <span class="inline-activity-text">Hook context ({item.fragments.length} fragment{item.fragments.length === 1 ? "" : "s"})</span>
     </div>
   {:else if item.kind === "imageView"}
-    <div class="inline-activity">
+    <button
+      type="button"
+      class="inline-activity inline-clickable"
+      onclick={() => void appStore.openLocalMedia(item.path, basename(item.path))}
+    >
       <Icon name="image" size={13} />
       <span class="inline-activity-text">Viewed image <code class="mcp-tool">{item.path}</code></span>
-    </div>
+    </button>
   {:else if item.kind === "imageGeneration"}
     <div class="tool-card" class:running={turnActive && isStatusRunning(item.status)}>
       <div class="tool-card-head static">
@@ -560,6 +768,23 @@
         </span>
         <span class="head-right"><span class="meta-mono">{item.status}</span></span>
       </div>
+      {#if generatedImageSrc}
+        <button
+          type="button"
+          class="gen-image-btn"
+          aria-label="Expand generated image"
+          onclick={() => {
+            appStore.mediaPreview = {
+              kind: "image",
+              src: generatedImageSrc,
+              title: item.revisedPrompt ?? "Generated image",
+              subtitle: item.savedPath ?? null,
+            };
+          }}
+        >
+          <img src={generatedImageSrc} alt={item.revisedPrompt ?? "Generated image"} class="gen-image-thumb" />
+        </button>
+      {/if}
     </div>
   {:else if item.kind === "sleep"}
     <div class="inline-activity">
@@ -1035,6 +1260,109 @@
     flex: 1;
     height: 1px;
     background: var(--border-subtle);
+  }
+
+  .file-compact-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .file-preview-pill {
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-default);
+    background: var(--bg-surface);
+    font-size: 0.66rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+
+  .file-preview-pill:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+  }
+
+  .inline-clickable {
+    text-align: left;
+    border-radius: var(--radius-sm);
+    padding: 3px 6px;
+    transition: background var(--dur-fast) var(--ease-out);
+  }
+
+  .inline-clickable:hover {
+    background: var(--bg-hover);
+  }
+
+  .gen-image-btn {
+    display: block;
+    width: 100%;
+    padding: 8px 11px 10px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-code);
+    text-align: left;
+  }
+
+  .gen-image-thumb {
+    max-width: 100%;
+    max-height: 240px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    object-fit: contain;
+  }
+
+  .web-queries {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .web-query-chip {
+    padding: 2px 7px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    font-size: 0.69rem;
+    color: var(--text-secondary);
+  }
+
+  .web-results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .web-result-row {
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .web-source-link,
+  .web-source-title {
+    text-align: left;
+    font-size: 0.74rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow-wrap: anywhere;
+  }
+
+  .web-source-link:hover {
+    text-decoration: underline;
+  }
+
+  .web-source-snippet {
+    font-size: 0.71rem;
+    line-height: 1.45;
+    color: var(--text-secondary);
   }
 
   @media (prefers-reduced-motion: reduce) {

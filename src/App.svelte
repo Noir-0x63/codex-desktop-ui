@@ -4,6 +4,7 @@
   import CommandPalette from "./lib/components/CommandPalette.svelte";
   import ConversationView from "./lib/components/ConversationView.svelte";
   import DiagnosticsModal from "./lib/components/DiagnosticsModal.svelte";
+  import MediaPreviewModal from "./lib/components/MediaPreviewModal.svelte";
   import SettingsModal from "./lib/components/SettingsModal.svelte";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
@@ -19,6 +20,7 @@
     appStore.settingsOpen = false;
     appStore.diagnosticsOpen = false;
     appStore.hubOpen = false;
+    appStore.mediaPreview = null;
   }
 
   function handleGlobalKeydown(event: KeyboardEvent): void {
@@ -65,7 +67,9 @@
       return;
     }
     if (event.key === "Escape") {
-      if (appStore.commandPaletteOpen) {
+      if (appStore.mediaPreview) {
+        appStore.mediaPreview = null;
+      } else if (appStore.commandPaletteOpen) {
         appStore.commandPaletteOpen = false;
       } else if (appStore.hubOpen) {
         appStore.hubOpen = false;
@@ -115,6 +119,7 @@
 <SettingsModal />
 <DiagnosticsModal />
 <WorkspaceHubModal />
+<MediaPreviewModal />
 
 <style>
   .app-shell {

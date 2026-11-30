@@ -376,12 +376,49 @@ button {
   border-radius: 5px;
 }
 
-.markdown-body .code-block-wrap {
+.markdown-body .code-block-wrap,
+.markdown-body .mermaid-block-wrap {
   margin: 0.75em 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-code);
   overflow: hidden;
+}
+
+.markdown-body .mermaid-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.markdown-body .mermaid-render {
+  padding: 14px;
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  background: var(--bg-surface);
+}
+
+.markdown-body .mermaid-render[hidden],
+.markdown-body .mermaid-source[hidden] {
+  display: none !important;
+}
+
+.markdown-body .mermaid-render svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body .katex-block-wrap {
+  margin: 0.75em 0;
+  padding: 6px 10px;
+  overflow-x: auto;
+}
+
+.markdown-body .math-pending {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--text-secondary);
 }
 
 .markdown-body .code-block-head {

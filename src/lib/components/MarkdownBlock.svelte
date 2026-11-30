@@ -3,8 +3,10 @@
   import { appStore } from "../stores/app.svelte";
   import {
     preloadLanguages,
+    preloadMath,
     renderSafeMarkdown,
     renderSafeMarkdownSync,
+    renderSafeMermaidSvg,
   } from "../utils/markdown";
   import Icon from "./Icon.svelte";
 
@@ -49,6 +51,33 @@
         });
       }
     }
+    await tick();
+    await hydrateMermaidBlocks();
+  }
+
+  async function hydrateMermaidBlocks(): Promise<void> {
+    if (!bodyEl) return;
+    const wraps = Array.from(bodyEl.querySelectorAll<HTMLElement>(".mermaid-block-wrap"));
+    for (const wrap of wraps) {
+      const renderTarget = wrap.querySelector<HTMLElement>("[data-mermaid-diagram]");
+      const sourcePre = wrap.querySelector<HTMLElement>("pre.mermaid-source");
+      const codeEl = sourcePre?.querySelector("code");
+      if (!renderTarget || !sourcePre || !codeEl) continue;
+      if (renderTarget.getAttribute("data-mermaid-diagram") === "ready") continue;
+      const source = codeEl.textContent ?? "";
+      const svg = await renderSafeMermaidSvg(source);
+      if (!wrap.isConnected) continue;
+      if (svg) {
+        renderTarget.innerHTML = svg;
+        renderTarget.setAttribute("data-mermaid-diagram", "ready");
+        renderTarget.hidden = false;
+        sourcePre.hidden = true;
+      } else {
+        renderTarget.innerHTML = "";
+        renderTarget.hidden = true;
+        sourcePre.hidden = false;
+      }
+    }
   }
 
   $effect(() => {
@@ -59,9 +88,12 @@
       void applyRenderedHtml(immediate);
     }
     (async () => {
-      const loadedNewLang = await preloadLanguages(src);
+      const [loadedNewLang, loadedMath] = await Promise.all([
+        preloadLanguages(src),
+        preloadMath(src),
+      ]);
       if (cancelled) return;
-      if (immediate === null || loadedNewLang) {
+      if (immediate === null || loadedNewLang || loadedMath) {
         const rendered = await renderSafeMarkdown(src);
         if (!cancelled) {
           await applyRenderedHtml(rendered);
@@ -75,9 +107,23 @@
 
   function handleClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
+    const toggleMermaid = target?.closest<HTMLButtonElement>("[data-mermaid-toggle]");
+    if (toggleMermaid) {
+      const wrap = toggleMermaid.closest<HTMLElement>(".mermaid-block-wrap");
+      const renderEl = wrap?.querySelector<HTMLElement>("[data-mermaid-diagram]");
+      const sourceEl = wrap?.querySelector<HTMLElement>("pre.mermaid-source");
+      if (renderEl && sourceEl && renderEl.getAttribute("data-mermaid-diagram") === "ready") {
+        const showingSource = !sourceEl.hidden;
+        sourceEl.hidden = showingSource;
+        renderEl.hidden = !showingSource;
+        toggleMermaid.textContent = showingSource ? "Code" : "Diagram";
+      }
+      return;
+    }
+
     const copyBtn = target?.closest<HTMLButtonElement>("[data-copy-code]");
     if (copyBtn) {
-      const wrap = copyBtn.closest(".code-block-wrap");
+      const wrap = copyBtn.closest(".code-block-wrap, .mermaid-block-wrap");
       const codeEl = wrap?.querySelector("pre.code-block code");
       const codeText = codeEl?.textContent ?? "";
       void navigator.clipboard.writeText(codeText).then(() => {

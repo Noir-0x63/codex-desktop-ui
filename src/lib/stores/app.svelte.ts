@@ -30,7 +30,7 @@ import type {
   UserInputAttachment,
 } from "../types/domain";
 import { parseUnifiedDiff } from "../utils/diff";
-import { parseUiError } from "../utils/format";
+import { inferMediaFromPath, parseUiError } from "../utils/format";
 
 function normalizeCompletedItem(incoming: TurnItem, existing: TurnItem | undefined, markCompleted: boolean): TurnItem {
   if (!markCompleted) return incoming;
@@ -877,23 +877,7 @@ export class CodexAppStore {
   async openLocalMedia(path: string, title?: string): Promise<void> {
     const clean = path.trim();
     if (!clean) return;
-    const ext = clean.split(".").pop()?.toLowerCase() ?? "";
-    const mimeByExt: Record<string, { kind: MediaPreviewTarget["kind"]; mime: string }> = {
-      png: { kind: "image", mime: "image/png" },
-      jpg: { kind: "image", mime: "image/jpeg" },
-      jpeg: { kind: "image", mime: "image/jpeg" },
-      webp: { kind: "image", mime: "image/webp" },
-      gif: { kind: "image", mime: "image/gif" },
-      svg: { kind: "image", mime: "image/svg+xml" },
-      mp3: { kind: "audio", mime: "audio/mpeg" },
-      wav: { kind: "audio", mime: "audio/wav" },
-      ogg: { kind: "audio", mime: "audio/ogg" },
-      m4a: { kind: "audio", mime: "audio/mp4" },
-      mp4: { kind: "video", mime: "video/mp4" },
-      webm: { kind: "video", mime: "video/webm" },
-      pdf: { kind: "pdf", mime: "application/pdf" },
-    };
-    const matched = mimeByExt[ext];
+    const matched = inferMediaFromPath(clean, true);
     if (!matched) {
       this.openPreviewFile(clean);
       return;

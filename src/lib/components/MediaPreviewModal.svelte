@@ -4,11 +4,36 @@
   import Icon from "./Icon.svelte";
 
   let zoom = $state(1);
+  let pdfBlobUrl = $state<string | null>(null);
 
   $effect(() => {
-    if (appStore.mediaPreview) {
-      zoom = 1;
+    const media = appStore.mediaPreview;
+    if (!media) {
+      pdfBlobUrl = null;
+      return;
     }
+    zoom = 1;
+    if (media.kind !== "pdf") {
+      pdfBlobUrl = null;
+      return;
+    }
+    if (!media.src.startsWith("data:")) {
+      pdfBlobUrl = media.src;
+      return;
+    }
+    const commaIdx = media.src.indexOf(",");
+    if (commaIdx < 0) {
+      pdfBlobUrl = null;
+      return;
+    }
+    const b64 = media.src.slice(commaIdx + 1);
+    const bin = atob(b64);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    pdfBlobUrl = url;
+    return () => {
+      URL.revokeObjectURL(url);
+    };
   });
 
   function close(): void {
@@ -70,8 +95,8 @@
           <video controls autoplay src={media.src} class="preview-video">
             <track kind="captions" />
           </video>
-        {:else if media.kind === "pdf"}
-          <iframe src={media.src} title={media.title} class="preview-pdf"></iframe>
+        {:else if media.kind === "pdf" && pdfBlobUrl}
+          <iframe src={pdfBlobUrl} title={media.title} class="preview-pdf"></iframe>
         {/if}
       </div>
     </div>

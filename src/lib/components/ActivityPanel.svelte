@@ -2,7 +2,7 @@
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { appStore } from "../stores/app.svelte";
   import type { ActivityVerbosity, FsDirEntry, MediaPreviewTarget } from "../types/domain";
-  import { formatClockMs } from "../utils/format";
+  import { formatClockMs, inferMediaFromPath, isPreviewableArtifact } from "../utils/format";
   import DiffViewer from "./DiffViewer.svelte";
   import Icon from "./Icon.svelte";
   import MarkdownBlock from "./MarkdownBlock.svelte";
@@ -34,25 +34,29 @@
   let execStdinText = $state("");
   let shellBusy = $state(false);
 
-  const MEDIA_EXT_MIME: Record<string, { kind: MediaPreviewTarget["kind"]; mime: string }> = {
-    png: { kind: "image", mime: "image/png" },
-    jpg: { kind: "image", mime: "image/jpeg" },
-    jpeg: { kind: "image", mime: "image/jpeg" },
-    webp: { kind: "image", mime: "image/webp" },
-    gif: { kind: "image", mime: "image/gif" },
-    mp3: { kind: "audio", mime: "audio/mpeg" },
-    wav: { kind: "audio", mime: "audio/wav" },
-    ogg: { kind: "audio", mime: "audio/ogg" },
-    m4a: { kind: "audio", mime: "audio/mp4" },
-    mp4: { kind: "video", mime: "video/mp4" },
-    webm: { kind: "video", mime: "video/webm" },
-    pdf: { kind: "pdf", mime: "application/pdf" },
-  };
-
   function isPreviewableExt(path: string): boolean {
-    const ext = path.split(".").pop()?.toLowerCase() ?? "";
-    return ext === "html" || ext === "htm" || ext === "svg" || ext === "md";
+    return isPreviewableArtifact(path);
   }
+
+  let previewFileRevision = $derived.by(() => {
+    const target = appStore.previewFilePath;
+    const thread = appStore.activeThread;
+    if (!target || !thread) return 0;
+    const resolvedTarget = resolveWorkspacePath(target);
+    let count = 0;
+    for (const turn of thread.turns) {
+      for (const item of turn.items) {
+        if (item.kind === "fileChange" && item.status !== "inProgress" && item.status !== "pending") {
+          for (const ch of item.changes) {
+            if (ch.path === target || resolveWorkspacePath(ch.path) === resolvedTarget) {
+              count++;
+            }
+          }
+        }
+      }
+    }
+    return count;
+  });
 
   let previewCandidates = $derived.by(() => {
     const set = new Set<string>();
@@ -136,6 +140,14 @@
     }
   });
 
+  $effect(() => {
+    const target = appStore.previewFilePath;
+    const rev = previewFileRevision;
+    if (appStore.activityTab === "preview" && target && rev > 0) {
+      void loadPreviewArtifact(target);
+    }
+  });
+
   function joinFsPath(base: string, name: string): string {
     if (!base || base === "/") return `/${name}`;
     return `${base.replace(/\/+$/, "")}/${name}`;
@@ -189,8 +201,7 @@
     fsError = null;
     try {
       const res = await appStore.callRpc<{ dataBase64: string }>("fs/readFile", { path });
-      const ext = path.split(".").pop()?.toLowerCase() ?? "";
-      const mediaInfo = MEDIA_EXT_MIME[ext];
+      const mediaInfo = inferMediaFromPath(path, false);
       selectedFilePath = path;
       fileDirty = false;
       if (mediaInfo) {

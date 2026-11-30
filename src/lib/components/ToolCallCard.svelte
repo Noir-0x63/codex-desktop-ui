@@ -2,7 +2,7 @@
   import { appStore } from "../stores/app.svelte";
   import type { PlanStepEntry, TurnItem } from "../types/domain";
   import { parseUnifiedDiff } from "../utils/diff";
-  import { basename, formatDurationMs } from "../utils/format";
+  import { basename, formatDurationMs, isPreviewableArtifact } from "../utils/format";
   import DiffViewer from "./DiffViewer.svelte";
   import Icon from "./Icon.svelte";
   import MarkdownBlock from "./MarkdownBlock.svelte";
@@ -27,8 +27,7 @@
   let loadedGenImageUrl = $state<string | null>(null);
 
   function isPreviewablePath(path: string): boolean {
-    const ext = path.split(".").pop()?.toLowerCase() ?? "";
-    return ext === "html" || ext === "htm" || ext === "svg" || ext === "md";
+    return isPreviewableArtifact(path);
   }
 
   function formatImageResultUrl(raw: string | null | undefined): string | null {

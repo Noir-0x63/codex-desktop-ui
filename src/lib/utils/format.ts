@@ -1,4 +1,34 @@
-import type { UiErrorPayload } from "../types/domain";
+import type { MediaPreviewTarget, UiErrorPayload } from "../types/domain";
+
+const MEDIA_EXT_MAP: Record<string, { kind: MediaPreviewTarget["kind"]; mime: string }> = {
+  png: { kind: "image", mime: "image/png" },
+  jpg: { kind: "image", mime: "image/jpeg" },
+  jpeg: { kind: "image", mime: "image/jpeg" },
+  webp: { kind: "image", mime: "image/webp" },
+  gif: { kind: "image", mime: "image/gif" },
+  svg: { kind: "image", mime: "image/svg+xml" },
+  mp3: { kind: "audio", mime: "audio/mpeg" },
+  wav: { kind: "audio", mime: "audio/wav" },
+  ogg: { kind: "audio", mime: "audio/ogg" },
+  m4a: { kind: "audio", mime: "audio/mp4" },
+  mp4: { kind: "video", mime: "video/mp4" },
+  webm: { kind: "video", mime: "video/webm" },
+  pdf: { kind: "pdf", mime: "application/pdf" },
+};
+
+export function inferMediaFromPath(
+  filePath: string,
+  includeSvg = true,
+): { kind: MediaPreviewTarget["kind"]; mime: string } | null {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  if (!ext || (!includeSvg && ext === "svg")) return null;
+  return MEDIA_EXT_MAP[ext] ?? null;
+}
+
+export function isPreviewableArtifact(filePath: string): boolean {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  return ext === "html" || ext === "htm" || ext === "svg" || ext === "md";
+}
 
 export function basename(filePath: string): string {
   if (!filePath) return "";

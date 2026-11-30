@@ -1,10 +1,11 @@
 <script lang="ts">
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { appStore } from "../stores/app.svelte";
-  import type { ActivityVerbosity, FsDirEntry } from "../types/domain";
+  import type { ActivityVerbosity, FsDirEntry, MediaPreviewTarget } from "../types/domain";
   import { formatClockMs } from "../utils/format";
   import DiffViewer from "./DiffViewer.svelte";
   import Icon from "./Icon.svelte";
+  import MarkdownBlock from "./MarkdownBlock.svelte";
 
   let timelineScrollEl = $state<HTMLDivElement | null>(null);
   let diffScope = $state<"turn" | "remote">("turn");
@@ -15,14 +16,90 @@
   let fsError = $state<string | null>(null);
   let selectedFilePath = $state<string | null>(null);
   let selectedFileText = $state("");
+  let selectedFileMedia = $state<MediaPreviewTarget | null>(null);
   let fileDirty = $state(false);
   let activeWatchId = $state<string | null>(null);
   let newEntryName = $state("");
+
+  let previewPathInput = $state("");
+  let previewLoading = $state(false);
+  let previewError = $state<string | null>(null);
+  let previewText = $state("");
+  let previewBase64 = $state("");
+  let previewShowSource = $state(false);
+  let previewAllowScripts = $state(false);
 
   let execCommandText = $state("");
   let activeExecId = $state<string | null>(null);
   let execStdinText = $state("");
   let shellBusy = $state(false);
+
+  const MEDIA_EXT_MIME: Record<string, { kind: MediaPreviewTarget["kind"]; mime: string }> = {
+    png: { kind: "image", mime: "image/png" },
+    jpg: { kind: "image", mime: "image/jpeg" },
+    jpeg: { kind: "image", mime: "image/jpeg" },
+    webp: { kind: "image", mime: "image/webp" },
+    gif: { kind: "image", mime: "image/gif" },
+    mp3: { kind: "audio", mime: "audio/mpeg" },
+    wav: { kind: "audio", mime: "audio/wav" },
+    ogg: { kind: "audio", mime: "audio/ogg" },
+    m4a: { kind: "audio", mime: "audio/mp4" },
+    mp4: { kind: "video", mime: "video/mp4" },
+    webm: { kind: "video", mime: "video/webm" },
+    pdf: { kind: "pdf", mime: "application/pdf" },
+  };
+
+  function isPreviewableExt(path: string): boolean {
+    const ext = path.split(".").pop()?.toLowerCase() ?? "";
+    return ext === "html" || ext === "htm" || ext === "svg" || ext === "md";
+  }
+
+  let previewCandidates = $derived.by(() => {
+    const set = new Set<string>();
+    const thread = appStore.activeThread;
+    if (thread) {
+      for (let t = thread.turns.length - 1; t >= 0; t--) {
+        const turn = thread.turns[t];
+        if (!turn) continue;
+        for (const item of turn.items) {
+          if (item.kind === "fileChange") {
+            for (const ch of item.changes) {
+              if (isPreviewableExt(ch.path)) set.add(ch.path);
+            }
+          }
+        }
+      }
+    }
+    return Array.from(set);
+  });
+
+  function resolveWorkspacePath(path: string): string {
+    const clean = path.trim();
+    if (!clean || clean.startsWith("/") || !appStore.settings.activeProject) {
+      return clean;
+    }
+    return `${appStore.settings.activeProject.replace(/\/+$/, "")}/${clean}`;
+  }
+
+  async function loadPreviewArtifact(targetPath: string): Promise<void> {
+    const resolved = resolveWorkspacePath(targetPath);
+    if (!resolved) return;
+    previewLoading = true;
+    previewError = null;
+    try {
+      const res = await appStore.callRpc<{ dataBase64: string }>("fs/readFile", {
+        path: resolved,
+      });
+      previewBase64 = res.dataBase64;
+      previewText = decodeBase64Utf8(res.dataBase64);
+    } catch (err) {
+      previewError = err instanceof Error ? err.message : String(err);
+      previewText = "";
+      previewBase64 = "";
+    } finally {
+      previewLoading = false;
+    }
+  }
 
   $effect(() => {
     const ws = appStore.settings.activeProject;
@@ -34,6 +111,28 @@
   $effect(() => {
     if (appStore.activityTab === "files" && fsPath && fsEntries.length === 0 && !fsLoading) {
       void loadDirectory(fsPath);
+    }
+  });
+
+  $effect(() => {
+    if (appStore.activityTab === "preview") {
+      const target = appStore.previewFilePath ?? previewCandidates[0] ?? null;
+      if (target && target !== previewPathInput) {
+        previewPathInput = target;
+        appStore.previewFilePath = target;
+        void loadPreviewArtifact(target);
+      }
+    }
+  });
+
+  $effect(() => {
+    const latestEv = appStore.fsWatchEvents[0];
+    const target = appStore.previewFilePath;
+    if (appStore.activityTab === "preview" && latestEv && target) {
+      const resolved = resolveWorkspacePath(target);
+      if (latestEv.path === resolved || latestEv.path === target) {
+        void loadPreviewArtifact(target);
+      }
     }
   });
 
@@ -90,9 +189,22 @@
     fsError = null;
     try {
       const res = await appStore.callRpc<{ dataBase64: string }>("fs/readFile", { path });
+      const ext = path.split(".").pop()?.toLowerCase() ?? "";
+      const mediaInfo = MEDIA_EXT_MIME[ext];
       selectedFilePath = path;
-      selectedFileText = decodeBase64Utf8(res.dataBase64);
       fileDirty = false;
+      if (mediaInfo) {
+        selectedFileText = "";
+        selectedFileMedia = {
+          kind: mediaInfo.kind,
+          src: `data:${mediaInfo.mime};base64,${res.dataBase64}`,
+          title: path.split("/").pop() ?? path,
+          subtitle: path,
+        };
+      } else {
+        selectedFileMedia = null;
+        selectedFileText = decodeBase64Utf8(res.dataBase64);
+      }
     } catch (err) {
       fsError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -268,7 +380,11 @@
   }
 </script>
 
-<aside class="activity-panel" aria-label="Activity inspector">
+<aside
+  class="activity-panel"
+  class:wide={appStore.activityTab === "preview"}
+  aria-label="Activity inspector"
+>
   <header class="panel-head">
     <div class="tabs" role="tablist">
       <button
@@ -300,6 +416,16 @@
         onclick={() => (appStore.activityTab = "files")}
       >
         Files
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={appStore.activityTab === "preview"}
+        class="tab-btn"
+        class:active={appStore.activityTab === "preview"}
+        onclick={() => (appStore.activityTab = "preview")}
+      >
+        Preview
       </button>
       <button
         type="button"
@@ -509,20 +635,40 @@
             <div class="fs-editor-head">
               <span class="fs-path" title={selectedFilePath}>{selectedFilePath}</span>
               <div class="seg-row">
-                <button
-                  type="button"
-                  class="btn-mini"
-                  disabled={!fileDirty || fsLoading}
-                  onclick={() => void saveFsFile()}
-                >
-                  Save
-                </button>
+                {#if selectedFileMedia}
+                  <button
+                    type="button"
+                    class="btn-mini"
+                    onclick={() => (appStore.mediaPreview = selectedFileMedia)}
+                  >
+                    Expand
+                  </button>
+                {:else}
+                  {#if isPreviewableExt(selectedFilePath)}
+                    <button
+                      type="button"
+                      class="btn-mini"
+                      onclick={() => appStore.openPreviewFile(selectedFilePath!)}
+                    >
+                      Preview
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    class="btn-mini"
+                    disabled={!fileDirty || fsLoading}
+                    onclick={() => void saveFsFile()}
+                  >
+                    Save
+                  </button>
+                {/if}
                 <button
                   type="button"
                   class="btn-mini"
                   onclick={() => {
                     selectedFilePath = null;
                     selectedFileText = "";
+                    selectedFileMedia = null;
                     fileDirty = false;
                   }}
                 >
@@ -530,15 +676,43 @@
                 </button>
               </div>
             </div>
-            <textarea
-              rows="10"
-              class="fs-textarea"
-              value={selectedFileText}
-              oninput={(e) => {
-                selectedFileText = (e.target as HTMLTextAreaElement).value;
-                fileDirty = true;
-              }}
-            ></textarea>
+            {#if selectedFileMedia}
+              <div class="fs-media-box">
+                {#if selectedFileMedia.kind === "image"}
+                  <button
+                    type="button"
+                    class="fs-media-img-btn"
+                    onclick={() => (appStore.mediaPreview = selectedFileMedia)}
+                  >
+                    <img src={selectedFileMedia.src} alt={selectedFileMedia.title} class="fs-media-img" />
+                  </button>
+                {:else if selectedFileMedia.kind === "audio"}
+                  <audio controls src={selectedFileMedia.src} class="fs-media-player"></audio>
+                {:else if selectedFileMedia.kind === "video"}
+                  <video controls src={selectedFileMedia.src} class="fs-media-video">
+                    <track kind="captions" />
+                  </video>
+                {:else}
+                  <button
+                    type="button"
+                    class="btn-mini"
+                    onclick={() => (appStore.mediaPreview = selectedFileMedia)}
+                  >
+                    Open PDF in Lightbox
+                  </button>
+                {/if}
+              </div>
+            {:else}
+              <textarea
+                rows="10"
+                class="fs-textarea"
+                value={selectedFileText}
+                oninput={(e) => {
+                  selectedFileText = (e.target as HTMLTextAreaElement).value;
+                  fileDirty = true;
+                }}
+              ></textarea>
+            {/if}
           </div>
         {/if}
 
@@ -549,6 +723,119 @@
               <div class="watch-row">{ev.kind}: {ev.path}</div>
             {/each}
           </div>
+        {/if}
+      </div>
+    </div>
+  {:else if appStore.activityTab === "preview"}
+    {@const activeExt = (appStore.previewFilePath ?? "").split(".").pop()?.toLowerCase() ?? ""}
+    <div class="panel-body">
+      <div class="pad-body preview-stack">
+        <form
+          class="inline-form"
+          onsubmit={(e) => {
+            e.preventDefault();
+            if (previewPathInput.trim()) {
+              appStore.previewFilePath = previewPathInput.trim();
+              void loadPreviewArtifact(previewPathInput.trim());
+            }
+          }}
+        >
+          <input
+            type="text"
+            class="mini-input"
+            placeholder="Path (.html, .svg, .md)..."
+            bind:value={previewPathInput}
+          />
+          <button
+            type="submit"
+            class="btn-mini"
+            disabled={previewLoading}
+            title="Reload preview"
+          >
+            <Icon name="refresh" size={12} />
+          </button>
+        </form>
+
+        {#if previewCandidates.length > 0}
+          <div class="preview-candidates">
+            {#each previewCandidates as candidate (candidate)}
+              <button
+                type="button"
+                class="btn-mini"
+                class:active={appStore.previewFilePath === candidate}
+                onclick={() => {
+                  previewPathInput = candidate;
+                  appStore.previewFilePath = candidate;
+                  void loadPreviewArtifact(candidate);
+                }}
+              >
+                {candidate.split("/").pop()}
+              </button>
+            {/each}
+          </div>
+        {/if}
+
+        <div class="preview-controls">
+          <div class="seg-row">
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={!previewShowSource}
+              onclick={() => (previewShowSource = false)}
+            >
+              Render
+            </button>
+            <button
+              type="button"
+              class="seg-btn"
+              class:active={previewShowSource}
+              onclick={() => (previewShowSource = true)}
+            >
+              Source
+            </button>
+          </div>
+          {#if activeExt === "html" || activeExt === "htm"}
+            <button
+              type="button"
+              class="btn-mini"
+              class:active={previewAllowScripts}
+              title="HTML preview runs inside an opaque null-origin iframe sandbox"
+              onclick={() => (previewAllowScripts = !previewAllowScripts)}
+            >
+              {previewAllowScripts ? "Scripts: On" : "Scripts: Strict"}
+            </button>
+          {/if}
+        </div>
+
+        {#if previewError}
+          <div class="fs-error">{previewError}</div>
+        {:else if !appStore.previewFilePath}
+          <div class="panel-empty">
+            Select a changed `.html`, `.svg`, or `.md` file from the turn or `Files` tab to preview it here.
+          </div>
+        {:else if previewShowSource}
+          <pre class="preview-source-box">{previewText}</pre>
+        {:else if activeExt === "md"}
+          <div class="preview-md-frame">
+            <MarkdownBlock content={previewText} />
+          </div>
+        {:else if activeExt === "svg"}
+          <div class="preview-svg-frame">
+            <img
+              src={`data:image/svg+xml;base64,${previewBase64}`}
+              alt={appStore.previewFilePath}
+              class="preview-svg-img"
+            />
+          </div>
+        {:else if activeExt === "html" || activeExt === "htm"}
+          <iframe
+            sandbox={previewAllowScripts ? "allow-scripts" : ""}
+            srcdoc={previewText}
+            title={appStore.previewFilePath}
+            class="preview-html-frame"
+          ></iframe>
+        {:else}
+          <pre class="preview-source-box">{previewText}</pre>
         {/if}
       </div>
     </div>
@@ -676,6 +963,11 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    transition: width var(--dur-base) var(--ease-out);
+  }
+
+  .activity-panel.wide {
+    width: 440px;
   }
 
   .panel-head {
@@ -692,6 +984,13 @@
     display: flex;
     align-items: center;
     gap: 2px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
   }
 
   .tab-btn {
@@ -1033,5 +1332,98 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .fs-media-box {
+    display: flex;
+    justify-content: center;
+    padding: 6px;
+    background: var(--bg-code);
+    border-radius: var(--radius-sm);
+  }
+
+  .fs-media-img-btn {
+    max-width: 100%;
+  }
+
+  .fs-media-img,
+  .fs-media-video {
+    max-width: 100%;
+    max-height: 220px;
+    border-radius: var(--radius-sm);
+    object-fit: contain;
+  }
+
+  .fs-media-player {
+    width: 100%;
+  }
+
+  .preview-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+  }
+
+  .preview-candidates {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .preview-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .preview-html-frame {
+    width: 100%;
+    flex: 1;
+    min-height: 360px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: #ffffff;
+  }
+
+  .preview-svg-frame {
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-code);
+    display: flex;
+    justify-content: center;
+    overflow: auto;
+  }
+
+  .preview-svg-img {
+    max-width: 100%;
+    max-height: 420px;
+    object-fit: contain;
+  }
+
+  .preview-md-frame {
+    padding: 12px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-code);
+    overflow-y: auto;
+  }
+
+  .preview-source-box {
+    margin: 0;
+    padding: 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-code);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    line-height: 1.5;
+    overflow: auto;
+    max-height: 460px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-secondary);
   }
 </style>

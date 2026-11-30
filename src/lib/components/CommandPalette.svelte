@@ -136,6 +136,14 @@
       },
     },
     {
+      id: "preview-artifacts",
+      label: "Open Artifact Preview",
+      run: () => {
+        appStore.activityTab = "preview";
+        appStore.activityOpen = true;
+      },
+    },
+    {
       id: "exec-panel",
       label: "Open Shell & Command Exec Runner",
       run: () => {

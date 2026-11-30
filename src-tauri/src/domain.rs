@@ -342,7 +342,12 @@ pub enum TurnItem {
         reasoning_effort: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
-    WebSearch { id: String, query: String },
+    WebSearch {
+        id: String,
+        query: String,
+        action: Option<Value>,
+        results: Option<Vec<Value>>,
+    },
     #[serde(rename_all = "camelCase")]
     ImageView { id: String, path: String },
     #[serde(rename_all = "camelCase")]
@@ -351,6 +356,7 @@ pub enum TurnItem {
         status: String,
         revised_prompt: Option<String>,
         result: Option<String>,
+        saved_path: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
     Sleep {

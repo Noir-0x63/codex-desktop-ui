@@ -471,6 +471,8 @@ pub fn parse_thread_item(v: &Value) -> TurnItem {
         "webSearch" => TurnItem::WebSearch {
             id,
             query: str_field(v, "query").unwrap_or_default(),
+            action: v.get("action").filter(|val| !val.is_null()).cloned(),
+            results: v.get("results").and_then(|val| val.as_array()).cloned(),
         },
         "imageView" => TurnItem::ImageView {
             id,
@@ -481,6 +483,7 @@ pub fn parse_thread_item(v: &Value) -> TurnItem {
             status: str_field(v, "status").unwrap_or_else(|| "inProgress".to_string()),
             revised_prompt: str_field(v, "revisedPrompt"),
             result: str_field(v, "result"),
+            saved_path: str_field(v, "savedPath"),
         },
         "sleep" => TurnItem::Sleep {
             id,
@@ -1420,7 +1423,7 @@ fn activity_for_item(
             experimental: true,
             raw_payload: None,
         }),
-        TurnItem::WebSearch { id, query } => Some(ActivityEntry {
+        TurnItem::WebSearch { id, query, .. } => Some(ActivityEntry {
             id: format!("act-{id}-{phase}"),
             thread_id: thread_id.to_string(),
             turn_id: Some(turn_id.to_string()),

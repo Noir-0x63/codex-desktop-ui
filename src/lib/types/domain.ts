@@ -256,6 +256,8 @@ export type TurnItem =
       kind: "webSearch";
       id: string;
       query: string;
+      action?: unknown;
+      results?: unknown[] | null;
     }
   | {
       kind: "imageView";
@@ -268,6 +270,7 @@ export type TurnItem =
       status: string;
       revisedPrompt: string | null;
       result: string | null;
+      savedPath?: string | null;
     }
   | {
       kind: "sleep";
@@ -565,4 +568,11 @@ export interface ExperimentalFeatureEntry {
   defaultEnabled: boolean;
   displayName?: string | null;
   description?: string | null;
+}
+
+export interface MediaPreviewTarget {
+  kind: "image" | "audio" | "video" | "pdf";
+  src: string;
+  title: string;
+  subtitle?: string | null;
 }

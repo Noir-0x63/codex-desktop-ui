@@ -1,15 +1,58 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import ActivityPanel from "./lib/components/ActivityPanel.svelte";
-  import CommandPalette from "./lib/components/CommandPalette.svelte";
   import ConversationView from "./lib/components/ConversationView.svelte";
-  import DiagnosticsModal from "./lib/components/DiagnosticsModal.svelte";
-  import MediaPreviewModal from "./lib/components/MediaPreviewModal.svelte";
-  import SettingsModal from "./lib/components/SettingsModal.svelte";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
-  import WorkspaceHubModal from "./lib/components/WorkspaceHubModal.svelte";
   import { appStore } from "./lib/stores/app.svelte";
+
+  let activityPanelPromise: Promise<typeof import("./lib/components/ActivityPanel.svelte")> | null = null;
+  let commandPalettePromise: Promise<typeof import("./lib/components/CommandPalette.svelte")> | null = null;
+  let settingsModalPromise: Promise<typeof import("./lib/components/SettingsModal.svelte")> | null = null;
+  let diagnosticsModalPromise: Promise<typeof import("./lib/components/DiagnosticsModal.svelte")> | null = null;
+  let workspaceHubPromise: Promise<typeof import("./lib/components/WorkspaceHubModal.svelte")> | null = null;
+  let mediaPreviewPromise: Promise<typeof import("./lib/components/MediaPreviewModal.svelte")> | null = null;
+
+  function loadActivityPanel() {
+    if (!activityPanelPromise) {
+      activityPanelPromise = import("./lib/components/ActivityPanel.svelte");
+    }
+    return activityPanelPromise;
+  }
+
+  function loadCommandPalette() {
+    if (!commandPalettePromise) {
+      commandPalettePromise = import("./lib/components/CommandPalette.svelte");
+    }
+    return commandPalettePromise;
+  }
+
+  function loadSettingsModal() {
+    if (!settingsModalPromise) {
+      settingsModalPromise = import("./lib/components/SettingsModal.svelte");
+    }
+    return settingsModalPromise;
+  }
+
+  function loadDiagnosticsModal() {
+    if (!diagnosticsModalPromise) {
+      diagnosticsModalPromise = import("./lib/components/DiagnosticsModal.svelte");
+    }
+    return diagnosticsModalPromise;
+  }
+
+  function loadWorkspaceHubModal() {
+    if (!workspaceHubPromise) {
+      workspaceHubPromise = import("./lib/components/WorkspaceHubModal.svelte");
+    }
+    return workspaceHubPromise;
+  }
+
+  function loadMediaPreviewModal() {
+    if (!mediaPreviewPromise) {
+      mediaPreviewPromise = import("./lib/components/MediaPreviewModal.svelte");
+    }
+    return mediaPreviewPromise;
+  }
 
   onMount(() => {
     void appStore.bootstrap();
@@ -111,17 +154,39 @@
       aria-hidden={!appStore.activityOpen}
     >
       {#if appStore.activityOpen}
-        <ActivityPanel />
+        {#await loadActivityPanel() then { default: ActivityPanel }}
+          <ActivityPanel />
+        {/await}
       {/if}
     </div>
   </div>
 </div>
 
-<CommandPalette />
-<SettingsModal />
-<DiagnosticsModal />
-<WorkspaceHubModal />
-<MediaPreviewModal />
+{#if appStore.commandPaletteOpen}
+  {#await loadCommandPalette() then { default: CommandPalette }}
+    <CommandPalette />
+  {/await}
+{/if}
+{#if appStore.settingsOpen}
+  {#await loadSettingsModal() then { default: SettingsModal }}
+    <SettingsModal />
+  {/await}
+{/if}
+{#if appStore.diagnosticsOpen}
+  {#await loadDiagnosticsModal() then { default: DiagnosticsModal }}
+    <DiagnosticsModal />
+  {/await}
+{/if}
+{#if appStore.hubOpen}
+  {#await loadWorkspaceHubModal() then { default: WorkspaceHubModal }}
+    <WorkspaceHubModal />
+  {/await}
+{/if}
+{#if appStore.mediaPreview}
+  {#await loadMediaPreviewModal() then { default: MediaPreviewModal }}
+    <MediaPreviewModal />
+  {/await}
+{/if}
 
 <style>
   .app-shell {
@@ -145,8 +210,8 @@
   .drawer-right {
     overflow: hidden;
     flex-shrink: 0;
+    contain: layout style;
     transition:
-      width var(--dur-base) var(--ease-out),
       opacity var(--dur-base) var(--ease-out),
       transform var(--dur-base) var(--ease-out),
       visibility var(--dur-base) var(--ease-out);

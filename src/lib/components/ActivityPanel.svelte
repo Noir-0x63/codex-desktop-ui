@@ -1009,7 +1009,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    transition: width var(--dur-base) var(--ease-out);
+    contain: layout style;
   }
 
   .activity-panel.wide {

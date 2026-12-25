@@ -20,6 +20,12 @@ export default defineConfig({
           if (id.includes("markdown-it") || id.includes("dompurify")) {
             return "markdown";
           }
+          if (id.includes("@tanstack/")) {
+            return "virtual";
+          }
+          if (id.includes("@tauri-apps/")) {
+            return "tauri";
+          }
           return undefined;
         },
       },

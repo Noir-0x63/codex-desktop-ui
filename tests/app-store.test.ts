@@ -1361,4 +1361,83 @@ describe("CodexAppStore memoized diffs & inspector state persistence", () => {
     expect(store.inspectorDiffScope).toBe("remote");
     expect(store.inspectorExecId).toBe("exec-456");
   });
+
+  it("tracks loadingThreadId and threadLoadKind accurately across concurrent openThread calls", async () => {
+    const store = new CodexAppStore();
+    let resolveFirst!: (val: unknown) => void;
+    let resolveSecond!: (val: unknown) => void;
+    const firstPromise = new Promise((r) => {
+      resolveFirst = r;
+    });
+    const secondPromise = new Promise((r) => {
+      resolveSecond = r;
+    });
+
+    vi.mocked(invoke).mockImplementation((cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "resume_thread" && args?.threadId === "t-1") return firstPromise;
+      if (cmd === "resume_thread" && args?.threadId === "t-2") return secondPromise;
+      if (cmd === "save_settings") return Promise.resolve(args?.settings);
+      return Promise.resolve(null);
+    });
+
+    const p1 = store.openThread("t-1");
+    expect(store.threadLoading).toBe(true);
+    expect(store.loadingThreadId).toBe("t-1");
+    expect(store.threadLoadKind).toBe("open");
+
+    const p2 = store.openThread("t-2");
+    expect(store.threadLoading).toBe(true);
+    expect(store.loadingThreadId).toBe("t-2");
+    expect(store.threadLoadKind).toBe("open");
+
+    resolveFirst({
+      summary: {
+        id: "t-1",
+        name: "First",
+        preview: "",
+        cwd: "/repo",
+        createdAt: 1,
+        updatedAt: 1,
+        archived: false,
+        state: "idle",
+        model: null,
+        reasoningEffort: null,
+        sectionId: null,
+        sectionName: null,
+      },
+      turns: [],
+      latestDiff: null,
+    });
+    await p1;
+
+    expect(store.threadLoading).toBe(true);
+    expect(store.loadingThreadId).toBe("t-2");
+    expect(store.threadLoadKind).toBe("open");
+
+    resolveSecond({
+      summary: {
+        id: "t-2",
+        name: "Second",
+        preview: "",
+        cwd: "/repo",
+        createdAt: 2,
+        updatedAt: 2,
+        archived: false,
+        state: "idle",
+        model: null,
+        reasoningEffort: null,
+        sectionId: null,
+        sectionName: null,
+      },
+      turns: [],
+      latestDiff: null,
+    });
+    await p2;
+
+    expect(store.threadLoading).toBe(false);
+    expect(store.loadingThreadId).toBeNull();
+    expect(store.threadLoadKind).toBeNull();
+    expect(store.activeThread?.summary.id).toBe("t-2");
+  });
 });

@@ -171,6 +171,8 @@ export class CodexAppStore {
 
   activeThread = $state<ThreadDetail | null>(null);
   threadLoading = $state(false);
+  loadingThreadId = $state<string | null>(null);
+  threadLoadKind = $state<"create" | "open" | "fork" | null>(null);
 
   pendingApprovals = $state<ApprovalRequest[]>([]);
   activities = $state<ActivityEntry[]>([]);
@@ -576,6 +578,8 @@ export class CodexAppStore {
     if (!targetCwd) return;
     const seq = ++this.threadLoadSeq;
     this.threadLoading = true;
+    this.loadingThreadId = null;
+    this.threadLoadKind = "create";
     this.uiError = null;
     try {
       const detail = await invoke<ThreadDetail>("start_thread", {
@@ -603,6 +607,8 @@ export class CodexAppStore {
     } finally {
       if (seq === this.threadLoadSeq) {
         this.threadLoading = false;
+        this.loadingThreadId = null;
+        this.threadLoadKind = null;
       }
     }
   }
@@ -610,6 +616,8 @@ export class CodexAppStore {
   async openThread(threadId: string, forceResume = false, rethrow = false): Promise<void> {
     const seq = ++this.threadLoadSeq;
     this.threadLoading = true;
+    this.loadingThreadId = threadId;
+    this.threadLoadKind = "open";
     this.uiError = null;
     try {
       const detail = forceResume
@@ -650,6 +658,8 @@ export class CodexAppStore {
     } finally {
       if (seq === this.threadLoadSeq) {
         this.threadLoading = false;
+        this.loadingThreadId = null;
+        this.threadLoadKind = null;
       }
     }
   }
@@ -657,6 +667,8 @@ export class CodexAppStore {
   async forkThread(threadId: string): Promise<void> {
     const seq = ++this.threadLoadSeq;
     this.threadLoading = true;
+    this.loadingThreadId = threadId;
+    this.threadLoadKind = "fork";
     try {
       const forked = await invoke<ThreadDetail>("fork_thread", {
         threadId,
@@ -676,6 +688,8 @@ export class CodexAppStore {
     } finally {
       if (seq === this.threadLoadSeq) {
         this.threadLoading = false;
+        this.loadingThreadId = null;
+        this.threadLoadKind = null;
       }
     }
   }

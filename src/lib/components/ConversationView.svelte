@@ -178,7 +178,26 @@
   {/if}
 
   <div class="scroll-stage">
-    {#if !appStore.activeThread}
+    {#if appStore.threadLoading && appStore.activeThread}
+      <div class="thread-loading-bar" role="status" aria-live="polite">
+        <span class="thread-loading-pulse" aria-hidden="true"></span>
+        <span>
+          {appStore.threadLoadKind === "create"
+            ? "Creating thread..."
+            : appStore.threadLoadKind === "fork"
+              ? "Forking thread..."
+              : "Loading thread..."}
+        </span>
+      </div>
+    {/if}
+
+    {#if !appStore.activeThread && appStore.threadLoading}
+      <div class="thread-skeleton" role="status" aria-live="polite" aria-label="Loading thread">
+        <div class="skeleton-line short"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line medium"></div>
+      </div>
+    {:else if !appStore.activeThread}
       <OnboardingEmpty />
     {:else}
       <div
@@ -385,5 +404,57 @@
 
   .jump-pill.above-composer {
     bottom: 124px;
+  }
+  .thread-loading-bar {
+    position: absolute;
+    top: 10px;
+    right: 20px;
+    z-index: 6;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    pointer-events: none;
+  }
+
+  .thread-loading-pulse {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-primary);
+    animation: pulse-dot 1.1s ease-in-out infinite;
+  }
+
+  .thread-skeleton {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 12px;
+    max-width: 680px;
+    width: 100%;
+    margin: 0 auto;
+    padding: 32px 24px;
+  }
+
+  .skeleton-line {
+    height: 12px;
+    width: 100%;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    opacity: 0.7;
+  }
+
+  .skeleton-line.short {
+    width: 38%;
+  }
+
+  .skeleton-line.medium {
+    width: 66%;
   }
 </style>

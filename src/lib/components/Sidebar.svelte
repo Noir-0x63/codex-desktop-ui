@@ -187,6 +187,8 @@
       class="btn-icon"
       title="New thread"
       aria-label="New thread"
+      disabled={appStore.threadLoading && appStore.threadLoadKind === "create"}
+      aria-busy={appStore.threadLoading && appStore.threadLoadKind === "create"}
       onclick={() => appStore.createThread()}
     >
       <Icon name="plus" size={16} />
@@ -293,13 +295,16 @@
 
     {#each visibleThreads as thread (thread.id)}
       {@const isSelected = appStore.activeThread?.summary.id === thread.id}
+      {@const isLoading = appStore.threadLoading && appStore.loadingThreadId === thread.id}
       {@const menuOpen = openThreadMenuId === thread.id}
       {@const goal = appStore.threadGoals[thread.id]}
       {@const summary = appStore.threadSummaries[thread.id]}
       <div
         class="thread-item"
         class:selected={isSelected}
+        class:loading={isLoading}
         class:menu-open={menuOpen}
+        aria-busy={isLoading}
         role="listitem"
       >
         {#if editingThreadId === thread.id}
@@ -329,6 +334,11 @@
               {/if}
               {#if goal}
                 <span class="thread-tag">Goal</span>
+              {/if}
+              {#if isLoading}
+                <span class="thread-loading-badge" role="status">
+                  {appStore.threadLoadKind === "fork" ? "Forking..." : "Opening..."}
+                </span>
               {/if}
               {#if thread.state === "active"}
                 <span class="thread-live-dot" title="Active" aria-label="Active"></span>
@@ -992,5 +1002,18 @@
     display: flex;
     justify-content: flex-end;
     gap: 8px;
+  }
+  .thread-item.loading {
+    opacity: 0.72;
+  }
+
+  .thread-loading-badge {
+    font-size: 10px;
+    color: var(--text-primary);
+    background: var(--bg-active);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 0 6px;
+    line-height: 1.5;
   }
 </style>

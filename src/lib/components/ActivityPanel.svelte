@@ -2,15 +2,14 @@
   import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { appStore } from "../stores/app.svelte";
   import type { ActivityVerbosity, FsDirEntry, MediaPreviewTarget } from "../types/domain";
+  import { decodeBase64Utf8, encodeUtf8Base64, MAX_INLINE_FILE_BYTES } from "../utils/base64";
   import { formatClockMs, inferMediaFromPath, isPreviewableArtifact } from "../utils/format";
   import DiffViewer from "./DiffViewer.svelte";
   import Icon from "./Icon.svelte";
   import MarkdownBlock from "./MarkdownBlock.svelte";
 
   let timelineScrollEl = $state<HTMLDivElement | null>(null);
-  let diffScope = $state<"turn" | "remote">("turn");
 
-  let fsPath = $state("");
   let fsEntries = $state<FsDirEntry[]>([]);
   let fsLoading = $state(false);
   let fsError = $state<string | null>(null);
@@ -18,7 +17,6 @@
   let selectedFileText = $state("");
   let selectedFileMedia = $state<MediaPreviewTarget | null>(null);
   let fileDirty = $state(false);
-  let activeWatchId = $state<string | null>(null);
   let newEntryName = $state("");
 
   let previewPathInput = $state("");
@@ -28,9 +26,10 @@
   let previewBase64 = $state("");
   let previewShowSource = $state(false);
   let previewAllowScripts = $state(false);
+  let previewTimer: ReturnType<typeof setTimeout> | null = null;
+  let previewLoadSeq = 0;
 
   let execCommandText = $state("");
-  let activeExecId = $state<string | null>(null);
   let execStdinText = $state("");
   let shellBusy = $state(false);
 
@@ -85,36 +84,85 @@
     return `${appStore.settings.activeProject.replace(/\/+$/, "")}/${clean}`;
   }
 
+  async function checkFileSizeWithinLimit(path: string): Promise<void> {
+    try {
+      const meta = await appStore.callRpc<{ size?: number; byteLength?: number }>("fs/getMetadata", {
+        path,
+      });
+      const size = meta?.size ?? meta?.byteLength;
+      if (typeof size === "number" && size > MAX_INLINE_FILE_BYTES) {
+        const mb = (size / (1024 * 1024)).toFixed(1);
+        throw new Error(`File is ${mb} MB (exceeds ${(MAX_INLINE_FILE_BYTES / (1024 * 1024)).toFixed(0)} MB inline preview limit).`);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes("inline preview limit")) {
+        throw err;
+      }
+    }
+  }
+
   async function loadPreviewArtifact(targetPath: string): Promise<void> {
     const resolved = resolveWorkspacePath(targetPath);
     if (!resolved) return;
+    const seq = ++previewLoadSeq;
     previewLoading = true;
     previewError = null;
     try {
+      await checkFileSizeWithinLimit(resolved);
+      if (seq !== previewLoadSeq) return;
       const res = await appStore.callRpc<{ dataBase64: string }>("fs/readFile", {
         path: resolved,
       });
+      if (seq !== previewLoadSeq) return;
       previewBase64 = res.dataBase64;
       previewText = decodeBase64Utf8(res.dataBase64);
     } catch (err) {
+      if (seq !== previewLoadSeq) return;
       previewError = err instanceof Error ? err.message : String(err);
       previewText = "";
       previewBase64 = "";
     } finally {
-      previewLoading = false;
+      if (seq === previewLoadSeq) {
+        previewLoading = false;
+      }
     }
   }
 
+  function schedulePreviewLoad(targetPath: string, immediate = false): void {
+    if (previewTimer) {
+      clearTimeout(previewTimer);
+      previewTimer = null;
+    }
+    if (immediate) {
+      void loadPreviewArtifact(targetPath);
+      return;
+    }
+    previewTimer = setTimeout(() => {
+      previewTimer = null;
+      void loadPreviewArtifact(targetPath);
+    }, 100);
+  }
+
+  $effect(() => {
+    return () => {
+      if (previewTimer) {
+        clearTimeout(previewTimer);
+        previewTimer = null;
+      }
+      previewLoadSeq++;
+    };
+  });
+
   $effect(() => {
     const ws = appStore.settings.activeProject;
-    if (ws && !fsPath) {
-      fsPath = ws;
+    if (ws && !appStore.inspectorFsPath) {
+      appStore.inspectorFsPath = ws;
     }
   });
 
   $effect(() => {
-    if (appStore.activityTab === "files" && fsPath && fsEntries.length === 0 && !fsLoading) {
-      void loadDirectory(fsPath);
+    if (appStore.activityTab === "files" && appStore.inspectorFsPath && fsEntries.length === 0 && !fsLoading) {
+      void loadDirectory(appStore.inspectorFsPath);
     }
   });
 
@@ -124,7 +172,7 @@
       if (target && target !== previewPathInput) {
         previewPathInput = target;
         appStore.previewFilePath = target;
-        void loadPreviewArtifact(target);
+        schedulePreviewLoad(target, true);
       }
     }
   });
@@ -135,7 +183,7 @@
     if (appStore.activityTab === "preview" && latestEv && target) {
       const resolved = resolveWorkspacePath(target);
       if (latestEv.path === resolved || latestEv.path === target) {
-        void loadPreviewArtifact(target);
+        schedulePreviewLoad(target, false);
       }
     }
   });
@@ -144,7 +192,7 @@
     const target = appStore.previewFilePath;
     const rev = previewFileRevision;
     if (appStore.activityTab === "preview" && target && rev > 0) {
-      void loadPreviewArtifact(target);
+      schedulePreviewLoad(target, false);
     }
   });
 
@@ -160,20 +208,6 @@
     return clean.slice(0, idx);
   }
 
-  function decodeBase64Utf8(b64: string): string {
-    const bin = atob(b64);
-    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-    return new TextDecoder().decode(bytes);
-  }
-
-  function encodeUtf8Base64(text: string): string {
-    const bytes = new TextEncoder().encode(text);
-    let bin = "";
-    for (const b of bytes) {
-      bin += String.fromCharCode(b);
-    }
-    return btoa(bin);
-  }
 
   async function loadDirectory(targetPath: string): Promise<void> {
     if (!targetPath) return;
@@ -183,7 +217,7 @@
       const res = await appStore.callRpc<{ entries?: FsDirEntry[] }>("fs/readDirectory", {
         path: targetPath,
       });
-      fsPath = targetPath;
+      appStore.inspectorFsPath = targetPath;
       const items = Array.isArray(res?.entries) ? res.entries : [];
       fsEntries = [...items].sort((a, b) => {
         if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
@@ -200,6 +234,7 @@
     fsLoading = true;
     fsError = null;
     try {
+      await checkFileSizeWithinLimit(path);
       const res = await appStore.callRpc<{ dataBase64: string }>("fs/readFile", { path });
       const mediaInfo = inferMediaFromPath(path, false);
       selectedFilePath = path;
@@ -242,15 +277,15 @@
 
   async function createFsFolder(): Promise<void> {
     const name = newEntryName.trim();
-    if (!name || !fsPath) return;
+    if (!name || !appStore.inspectorFsPath) return;
     fsError = null;
     try {
       await appStore.callRpc("fs/createDirectory", {
-        path: joinFsPath(fsPath, name),
+        path: joinFsPath(appStore.inspectorFsPath, name),
         recursive: true,
       });
       newEntryName = "";
-      await loadDirectory(fsPath);
+      await loadDirectory(appStore.inspectorFsPath);
     } catch (err) {
       fsError = err instanceof Error ? err.message : String(err);
     }
@@ -265,23 +300,23 @@
         selectedFileText = "";
         fileDirty = false;
       }
-      await loadDirectory(fsPath);
+      await loadDirectory(appStore.inspectorFsPath);
     } catch (err) {
       fsError = err instanceof Error ? err.message : String(err);
     }
   }
 
   async function toggleFsWatch(): Promise<void> {
-    if (!fsPath) return;
+    if (!appStore.inspectorFsPath) return;
     fsError = null;
     try {
-      if (activeWatchId) {
-        await appStore.callRpc("fs/unwatch", { watchId: activeWatchId });
-        activeWatchId = null;
+      if (appStore.inspectorWatchId) {
+        await appStore.callRpc("fs/unwatch", { watchId: appStore.inspectorWatchId });
+        appStore.inspectorWatchId = null;
       } else {
         const id = `watch-${Date.now()}`;
-        await appStore.callRpc("fs/watch", { watchId: id, path: fsPath });
-        activeWatchId = id;
+        await appStore.callRpc("fs/watch", { watchId: id, path: appStore.inspectorFsPath });
+        appStore.inspectorWatchId = id;
       }
     } catch (err) {
       fsError = err instanceof Error ? err.message : String(err);
@@ -292,7 +327,7 @@
     const cmd = execCommandText.trim();
     if (!cmd) return;
     const pid = `exec-${Date.now()}`;
-    activeExecId = pid;
+    appStore.inspectorExecId = pid;
     shellBusy = true;
     try {
       await appStore.commandExec(["/bin/sh", "-lc", cmd], appStore.settings.activeProject || null, pid);
@@ -315,10 +350,10 @@
   }
 
   async function sendExecStdin(): Promise<void> {
-    if (!activeExecId || !execStdinText) return;
+    if (!appStore.inspectorExecId || !execStdinText) return;
     const payload = encodeUtf8Base64(`${execStdinText}\n`);
     execStdinText = "";
-    await appStore.commandExecWrite(activeExecId, payload);
+    await appStore.commandExecWrite(appStore.inspectorExecId, payload);
   }
 
   let entries = $derived(appStore.visibleActivities);
@@ -522,24 +557,24 @@
             <button
               type="button"
               class="seg-btn"
-              class:active={diffScope === "turn"}
-              onclick={() => (diffScope = "turn")}
+              class:active={appStore.inspectorDiffScope === "turn"}
+              onclick={() => (appStore.inspectorDiffScope = "turn")}
             >
               Latest Turn
             </button>
             <button
               type="button"
               class="seg-btn"
-              class:active={diffScope === "remote"}
+              class:active={appStore.inspectorDiffScope === "remote"}
               onclick={() => {
-                diffScope = "remote";
+                appStore.inspectorDiffScope = "remote";
                 void appStore.fetchGitDiffToRemote();
               }}
             >
               Remote Branch
             </button>
           </div>
-          {#if diffScope === "remote"}
+          {#if appStore.inspectorDiffScope === "remote"}
             <button
               type="button"
               class="btn-mini"
@@ -550,12 +585,12 @@
             </button>
           {/if}
         </div>
-        {#if (diffScope === "remote" ? appStore.remoteDiffText : appStore.latestDiff).trim().length > 0}
+        {#if (appStore.inspectorDiffScope === "remote" ? appStore.parsedRemoteDiff : appStore.parsedLatestDiff).length > 0}
           <div class="diff-scope-label">
-            {diffScope === "remote" ? "Workspace diff vs remote" : "Latest changed turn"}
+            {appStore.inspectorDiffScope === "remote" ? "Workspace diff vs remote" : "Latest changed turn"}
           </div>
         {/if}
-        <DiffViewer diff={diffScope === "remote" ? appStore.remoteDiffText : appStore.latestDiff} />
+        <DiffViewer files={appStore.inspectorDiffScope === "remote" ? appStore.parsedRemoteDiff : appStore.parsedLatestDiff} />
       </div>
     </div>
   {:else if appStore.activityTab === "files"}
@@ -566,25 +601,25 @@
             type="button"
             class="btn-mini"
             title="Parent directory"
-            onclick={() => void loadDirectory(parentFsPath(fsPath))}
+            onclick={() => void loadDirectory(parentFsPath(appStore.inspectorFsPath))}
           >
             ..
           </button>
-          <span class="fs-path" title={fsPath}>{fsPath || "No workspace"}</span>
+          <span class="fs-path" title={appStore.inspectorFsPath}>{appStore.inspectorFsPath || "No workspace"}</span>
           <button
             type="button"
             class="btn-mini"
-            class:active={Boolean(activeWatchId)}
-            title={activeWatchId ? "Stop watching directory" : "Watch directory changes"}
+            class:active={Boolean(appStore.inspectorWatchId)}
+            title={appStore.inspectorWatchId ? "Stop watching directory" : "Watch directory changes"}
             onclick={() => void toggleFsWatch()}
           >
-            {activeWatchId ? "Watching" : "Watch"}
+            {appStore.inspectorWatchId ? "Watching" : "Watch"}
           </button>
           <button
             type="button"
             class="btn-mini"
             title="Refresh directory"
-            onclick={() => void loadDirectory(fsPath)}
+            onclick={() => void loadDirectory(appStore.inspectorFsPath)}
           >
             <Icon name="refresh" size={12} />
           </button>
@@ -612,7 +647,7 @@
 
         <div class="fs-list">
           {#each fsEntries as entry (entry.fileName)}
-            {@const full = joinFsPath(fsPath, entry.fileName)}
+            {@const full = joinFsPath(appStore.inspectorFsPath, entry.fileName)}
             <div class="fs-row">
               <button
                 type="button"
@@ -884,8 +919,8 @@
             {/if}
           </div>
 
-          {#if activeExecId}
-            {@const proc = appStore.execOutputs[activeExecId]}
+          {#if appStore.inspectorExecId}
+            {@const proc = appStore.execOutputs[appStore.inspectorExecId]}
             {#if proc}
               <pre class="exec-output">{proc.output || "(running...)"}</pre>
               <div class="inline-form">
@@ -906,7 +941,7 @@
                   <button
                     type="button"
                     class="btn-mini"
-                    onclick={() => void appStore.commandExecTerminate(activeExecId!)}
+                    onclick={() => void appStore.commandExecTerminate(appStore.inspectorExecId!)}
                   >
                     Kill
                   </button>

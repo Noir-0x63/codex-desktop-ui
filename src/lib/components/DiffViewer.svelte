@@ -1,15 +1,16 @@
 <script lang="ts">
-  import { parseUnifiedDiff } from "../utils/diff";
+  import { parseUnifiedDiff, type ParsedDiffFile } from "../utils/diff";
   import Icon from "./Icon.svelte";
 
   interface Props {
-    diff: string;
+    diff?: string;
+    files?: ParsedDiffFile[];
     compact?: boolean;
   }
 
-  let { diff, compact = false }: Props = $props();
+  let { diff = "", files: preParsedFiles, compact = false }: Props = $props();
 
-  let files = $derived(parseUnifiedDiff(diff));
+  let files = $derived(preParsedFiles ?? parseUnifiedDiff(diff));
   let collapsedFiles = $state<Record<string, boolean>>({});
   let copiedPath = $state<string | null>(null);
   let fileSections: Record<number, HTMLElement | null> = {};

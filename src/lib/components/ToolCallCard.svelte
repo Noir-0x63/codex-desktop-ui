@@ -1,7 +1,7 @@
 <script lang="ts">
   import { appStore } from "../stores/app.svelte";
   import type { PlanStepEntry, TurnItem } from "../types/domain";
-  import { parseUnifiedDiff } from "../utils/diff";
+  import { parseUnifiedDiff, type ParsedDiffFile } from "../utils/diff";
   import { basename, formatDurationMs, isPreviewableArtifact } from "../utils/format";
   import DiffViewer from "./DiffViewer.svelte";
   import Icon from "./Icon.svelte";
@@ -186,6 +186,7 @@
     if (!item || item.kind !== "fileChange") {
       return {
         files: [] as Array<{ path: string; kind: string; additions: number; deletions: number }>,
+        parsedFiles: [] as ParsedDiffFile[],
         totalAdd: 0,
         totalDel: 0,
         combinedDiff: "",
@@ -194,6 +195,7 @@
     let totalAdd = 0;
     let totalDel = 0;
     const combinedParts: string[] = [];
+    const parsedFiles: ParsedDiffFile[] = [];
     const files = item.changes.map((ch) => {
       let additions = 0;
       let deletions = 0;
@@ -201,6 +203,7 @@
         combinedParts.push(ch.diff);
         const parsed = parseUnifiedDiff(ch.diff);
         for (const p of parsed) {
+          parsedFiles.push(p);
           additions += p.additions;
           deletions += p.deletions;
         }
@@ -209,7 +212,7 @@
       totalDel += deletions;
       return { path: ch.path, kind: ch.kind, additions, deletions };
     });
-    return { files, totalAdd, totalDel, combinedDiff: combinedParts.join("\n") };
+    return { files, parsedFiles, totalAdd, totalDel, combinedDiff: combinedParts.join("\n") };
   });
 
   function handleOutputScroll(): void {
@@ -483,7 +486,7 @@
         <div class="collapse-inner">
           <div class="diff-body-wrap">
             {#if fileChangeStats.combinedDiff}
-              <DiffViewer diff={fileChangeStats.combinedDiff} compact={true} />
+              <DiffViewer files={fileChangeStats.parsedFiles} compact={true} />
             {:else}
               <div class="cmd-empty">Diff pending</div>
             {/if}

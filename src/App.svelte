@@ -110,7 +110,9 @@
       inert={!appStore.activityOpen}
       aria-hidden={!appStore.activityOpen}
     >
-      <ActivityPanel />
+      {#if appStore.activityOpen}
+        <ActivityPanel />
+      {/if}
     </div>
   </div>
 </div>

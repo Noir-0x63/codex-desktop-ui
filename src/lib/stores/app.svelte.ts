@@ -188,6 +188,10 @@ export class CodexAppStore {
   activityOpen = $state(false);
   activityTab = $state<"timeline" | "diffs" | "files" | "preview" | "subagents" | "debug">("diffs");
   previewFilePath = $state<string | null>(null);
+  inspectorDiffScope = $state<"turn" | "remote">("turn");
+  inspectorFsPath = $state<string>("");
+  inspectorWatchId = $state<string | null>(null);
+  inspectorExecId = $state<string | null>(null);
   mediaPreview = $state<MediaPreviewTarget | null>(null);
   commandPaletteOpen = $state(false);
   settingsOpen = $state(false);
@@ -283,7 +287,11 @@ export class CodexAppStore {
     return "";
   });
 
-  diffFileCount = $derived.by(() => parseUnifiedDiff(this.latestDiff).length);
+  parsedLatestDiff = $derived.by(() => parseUnifiedDiff(this.latestDiff));
+
+  parsedRemoteDiff = $derived.by(() => parseUnifiedDiff(this.remoteDiffText));
+
+  diffFileCount = $derived(this.parsedLatestDiff.length);
 
   visibleActivities = $derived.by(() => {
     const threadId = this.activeThread?.summary.id;

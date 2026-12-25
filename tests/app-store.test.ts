@@ -1308,3 +1308,57 @@ describe("CodexAppStore parallel bootstrap & cold-start guarantees", () => {
     expect(store.uiError).toBeNull();
   });
 });
+
+describe("CodexAppStore memoized diffs & inspector state persistence", () => {
+  it("memoizes parsedLatestDiff and parsedRemoteDiff and preserves inspector state across drawer toggles", () => {
+    const store = new CodexAppStore();
+    const sampleDiff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1 +1 @@",
+      "-const a = 1;",
+      "+const a = 2;",
+    ].join("\n");
+
+    store.activeThread = {
+      summary: makeSummary("t-diff"),
+      turns: [
+        {
+          id: "turn-d1",
+          rootTurnId: null,
+          state: "completed",
+          items: [],
+          diff: sampleDiff,
+          planExplanation: null,
+          planSteps: [],
+          errorMessage: null,
+          startedAt: 1,
+          completedAt: 2,
+          durationMs: 1,
+        },
+      ],
+    };
+    store.remoteDiffText = sampleDiff;
+
+    const firstLatest = store.parsedLatestDiff;
+    const secondLatest = store.parsedLatestDiff;
+    expect(firstLatest).toBe(secondLatest);
+    expect(store.diffFileCount).toBe(1);
+    expect(store.parsedRemoteDiff.length).toBe(1);
+
+    store.activityOpen = true;
+    store.inspectorFsPath = "/tmp/project/src";
+    store.inspectorWatchId = "watch-123";
+    store.inspectorDiffScope = "remote";
+    store.inspectorExecId = "exec-456";
+
+    store.activityOpen = false;
+    store.activityOpen = true;
+
+    expect(store.inspectorFsPath).toBe("/tmp/project/src");
+    expect(store.inspectorWatchId).toBe("watch-123");
+    expect(store.inspectorDiffScope).toBe("remote");
+    expect(store.inspectorExecId).toBe("exec-456");
+  });
+});

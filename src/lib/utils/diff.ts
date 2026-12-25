@@ -120,3 +120,10 @@ export function parseUnifiedDiff(raw: string): ParsedDiffFile[] {
   if (current) files.push(current);
   return files;
 }
+
+export const AUTO_COLLAPSE_DIFF_LINES = 300;
+export const VIRTUALIZE_DIFF_LINES = 120;
+
+export function shouldAutoCollapseDiffFile(lineCount: number, compact: boolean): boolean {
+  return compact ? lineCount > 40 : lineCount > AUTO_COLLAPSE_DIFF_LINES;
+}

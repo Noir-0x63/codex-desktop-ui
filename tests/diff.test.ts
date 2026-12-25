@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseUnifiedDiff } from "../src/lib/utils/diff";
+import { AUTO_COLLAPSE_DIFF_LINES, parseUnifiedDiff, shouldAutoCollapseDiffFile } from "../src/lib/utils/diff";
 
 describe("unified diff parser", () => {
   it("parses multiple files and counts additions and deletions", () => {
@@ -75,5 +75,12 @@ describe("unified diff parser", () => {
     expect(files).toHaveLength(1);
     const metaLines = files[0]?.lines.filter((l) => l.kind === "meta") ?? [];
     expect(metaLines.length).toBe(8);
+  });
+
+  it("auto-collapses large diffs past 300 lines in full mode and 40 lines in compact mode", () => {
+    expect(shouldAutoCollapseDiffFile(AUTO_COLLAPSE_DIFF_LINES, false)).toBe(false);
+    expect(shouldAutoCollapseDiffFile(AUTO_COLLAPSE_DIFF_LINES + 1, false)).toBe(true);
+    expect(shouldAutoCollapseDiffFile(40, true)).toBe(false);
+    expect(shouldAutoCollapseDiffFile(41, true)).toBe(true);
   });
 });

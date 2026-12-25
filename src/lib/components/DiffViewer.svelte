@@ -1,6 +1,11 @@
 <script lang="ts">
-  import { parseUnifiedDiff, type ParsedDiffFile } from "../utils/diff";
+  import {
+    parseUnifiedDiff,
+    shouldAutoCollapseDiffFile,
+    type ParsedDiffFile,
+  } from "../utils/diff";
   import Icon from "./Icon.svelte";
+  import VirtualizedDiffBody from "./VirtualizedDiffBody.svelte";
 
   interface Props {
     diff?: string;
@@ -15,8 +20,8 @@
   let copiedPath = $state<string | null>(null);
   let fileSections: Record<number, HTMLElement | null> = {};
 
-  function toggleFile(path: string): void {
-    collapsedFiles[path] = !collapsedFiles[path];
+  function toggleFile(path: string, currentlyCollapsed: boolean): void {
+    collapsedFiles[path] = !currentlyCollapsed;
   }
 
   function registerSection(node: HTMLElement, idx: number): { destroy: () => void } {
@@ -75,13 +80,13 @@
     {/if}
 
     {#each files as file, idx (`${idx}-${file.path}`)}
-      {@const isCollapsed = collapsedFiles[file.path] ?? (compact && file.lines.length > 40)}
+      {@const isCollapsed = collapsedFiles[file.path] ?? shouldAutoCollapseDiffFile(file.lines.length, compact)}
       <section class="diff-file" use:registerSection={idx}>
         <header class="diff-header">
           <button
             type="button"
             class="diff-toggle"
-            onclick={() => toggleFile(file.path)}
+            onclick={() => toggleFile(file.path, isCollapsed)}
             aria-expanded={!isCollapsed}
           >
             <Icon name={isCollapsed ? "chevron-right" : "chevron-down"} size={14} />
@@ -102,13 +107,7 @@
         </header>
 
         {#if !isCollapsed}
-          <div class="diff-body">
-            {#each file.lines as line}
-              <div class={`diff-line diff-${line.kind === "meta" ? "line-meta" : line.kind}`}>
-                <code>{line.text}</code>
-              </div>
-            {/each}
-          </div>
+          <VirtualizedDiffBody lines={file.lines} />
         {/if}
       </section>
     {/each}
@@ -210,44 +209,4 @@
     color: var(--text-muted);
   }
 
-  .diff-body {
-    overflow-x: auto;
-    padding: 6px 0;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    line-height: 1.48;
-  }
-
-  .diff-line {
-    padding: 0 12px;
-    white-space: pre;
-    border-left: 2px solid transparent;
-  }
-
-  .diff-add {
-    background: var(--diff-add-bg);
-    color: var(--diff-add-text);
-    border-left-color: var(--border-strong);
-  }
-
-  .diff-del {
-    background: var(--diff-del-bg);
-    color: var(--diff-del-text);
-    border-left-color: var(--border-subtle);
-  }
-
-  .diff-hunk {
-    color: var(--text-secondary);
-    background: var(--accent-muted);
-    padding-top: 2px;
-    padding-bottom: 2px;
-  }
-
-  .diff-line-meta {
-    color: var(--text-muted);
-  }
-
-  .diff-context {
-    color: var(--text-secondary);
-  }
 </style>

@@ -1,5 +1,13 @@
 <script lang="ts">
   import { appStore } from "../stores/app.svelte";
+  import {
+    isUpwardScrollKey,
+    transitionOnJumpToBottom,
+    transitionOnScrollPosition,
+    transitionOnThreadChanged,
+    transitionOnUserUpwardIntent,
+    type ScrollPinMode,
+  } from "../utils/scrollPin";
   import ApprovalBanner from "./ApprovalBanner.svelte";
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
@@ -8,10 +16,10 @@
 
   let scrollEl = $state<HTMLDivElement | null>(null);
   let turnsInnerEl = $state<HTMLDivElement | null>(null);
-  let stickToBottom = $state(true);
-  let programmaticScroll = false;
-  let programmaticTimer: ReturnType<typeof setTimeout> | null = null;
+  let scrollMode = $state<ScrollPinMode>("pinned");
   let lastThreadId = $state<string | undefined>(undefined);
+  let lastScrollTop = 0;
+  let pendingPinRaf: number | null = null;
 
   let activeThreadApprovals = $derived(
     appStore.pendingApprovals.filter(
@@ -29,56 +37,102 @@
     return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
-  function scrollToBottomImmediate(): void {
-    if (!scrollEl) return;
-    programmaticScroll = true;
-    if (programmaticTimer) clearTimeout(programmaticTimer);
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-    programmaticTimer = setTimeout(() => {
-      programmaticScroll = false;
-      programmaticTimer = null;
-    }, 60);
+  function cancelPendingPin(): void {
+    if (pendingPinRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(pendingPinRaf);
+      pendingPinRaf = null;
+    }
+  }
+
+  function schedulePinToBottom(): void {
+    if (scrollMode !== "pinned" || !scrollEl) return;
+    if (pendingPinRaf !== null) return;
+    if (typeof requestAnimationFrame !== "function") {
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      lastScrollTop = scrollEl.scrollTop;
+      return;
+    }
+    pendingPinRaf = requestAnimationFrame(() => {
+      pendingPinRaf = null;
+      if (scrollMode !== "pinned" || !scrollEl) return;
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      lastScrollTop = scrollEl.scrollTop;
+    });
+  }
+
+  function detachByUserIntent(): void {
+    cancelPendingPin();
+    scrollMode = transitionOnUserUpwardIntent();
   }
 
   function handleScroll(): void {
     if (!scrollEl) return;
-    const distance = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
-    if (programmaticScroll) {
-      if (distance < 8) {
-        programmaticScroll = false;
-        if (programmaticTimer) {
-          clearTimeout(programmaticTimer);
-          programmaticTimer = null;
-        }
-        stickToBottom = true;
-      }
-      return;
-    }
-    stickToBottom = distance < 72;
+    const currentTop = scrollEl.scrollTop;
+    const deltaY = currentTop - lastScrollTop;
+    lastScrollTop = currentTop;
+    const distance = scrollEl.scrollHeight - currentTop - scrollEl.clientHeight;
+    scrollMode = transitionOnScrollPosition(scrollMode, distance, deltaY);
   }
 
   function jumpToBottom(): void {
     if (!scrollEl) return;
-    stickToBottom = true;
-    programmaticScroll = true;
-    if (programmaticTimer) clearTimeout(programmaticTimer);
+    cancelPendingPin();
+    scrollMode = transitionOnJumpToBottom();
     const reduced = prefersReducedMotion();
     scrollEl.scrollTo({
       top: scrollEl.scrollHeight,
       behavior: reduced ? "auto" : "smooth",
     });
-    programmaticTimer = setTimeout(() => {
-      programmaticScroll = false;
-      programmaticTimer = null;
-    }, 500);
   }
+
+  $effect(() => {
+    const el = scrollEl;
+    if (!el) return;
+
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0) {
+        detachByUserIntent();
+      }
+    };
+
+    const onTouchStart = () => {
+      detachByUserIntent();
+    };
+
+    const onPointerDown = (event: PointerEvent) => {
+      const rect = el.getBoundingClientRect();
+      if (event.clientX >= rect.right - 20) {
+        detachByUserIntent();
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isUpwardScrollKey(event.key, event.shiftKey)) {
+        detachByUserIntent();
+      }
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: true });
+    el.addEventListener("touchstart", onTouchStart, { passive: true });
+    el.addEventListener("pointerdown", onPointerDown, { passive: true });
+    el.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("touchstart", onTouchStart);
+      el.removeEventListener("pointerdown", onPointerDown);
+      el.removeEventListener("keydown", onKeyDown);
+      cancelPendingPin();
+    };
+  });
 
   $effect(() => {
     const currentId = appStore.activeThread?.summary.id;
     if (currentId !== lastThreadId) {
       lastThreadId = currentId;
-      stickToBottom = true;
-      queueMicrotask(() => scrollToBottomImmediate());
+      scrollMode = transitionOnThreadChanged();
+      lastScrollTop = 0;
+      schedulePinToBottom();
     }
   });
 
@@ -86,28 +140,14 @@
     const el = turnsInnerEl;
     if (!el) return;
     const ro = new ResizeObserver(() => {
-      if (stickToBottom) {
-        scrollToBottomImmediate();
+      if (scrollMode === "pinned") {
+        schedulePinToBottom();
       }
     });
     ro.observe(el);
     return () => {
       ro.disconnect();
     };
-  });
-
-  $effect(() => {
-    const turnCount = appStore.activeThread?.turns.length ?? 0;
-    const lastTurn = appStore.activeThread?.turns[turnCount - 1];
-    const lastItems = lastTurn?.items.length ?? 0;
-    const approvalCount = activeThreadApprovals.length;
-    if (stickToBottom && scrollEl && (turnCount > 0 || lastItems > 0 || approvalCount > 0)) {
-      queueMicrotask(() => {
-        if (stickToBottom) {
-          scrollToBottomImmediate();
-        }
-      });
-    }
   });
 </script>
 
@@ -160,7 +200,7 @@
         </div>
       </div>
 
-      {#if !stickToBottom}
+      {#if scrollMode === "userDetached"}
         <button
           type="button"
           class="jump-pill"

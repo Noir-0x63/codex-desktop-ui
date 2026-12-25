@@ -173,6 +173,9 @@ export class CodexAppStore {
   threadLoading = $state(false);
   loadingThreadId = $state<string | null>(null);
   threadLoadKind = $state<"create" | "open" | "fork" | null>(null);
+  turnsCursor = $state<string | null>(null);
+  turnsHasMore = $state(false);
+  turnsLoadingOlder = $state(false);
 
   pendingApprovals = $state<ApprovalRequest[]>([]);
   activities = $state<ActivityEntry[]>([]);
@@ -590,6 +593,8 @@ export class CodexAppStore {
       });
       if (seq !== this.threadLoadSeq) return;
       this.activeThread = detail;
+      this.turnsCursor = null;
+      this.turnsHasMore = false;
       this.threads = [
         detail.summary,
         ...this.threads.filter((t) => t.id !== detail.summary.id),
@@ -637,6 +642,8 @@ export class CodexAppStore {
           });
       if (seq !== this.threadLoadSeq) return;
       this.activeThread = detail;
+      this.turnsCursor = null;
+      this.turnsHasMore = detail.turns.length >= 20;
       if (!this.settings.defaultModel && detail.summary.model) {
         this.selectedModel = detail.summary.model;
       }
@@ -676,6 +683,8 @@ export class CodexAppStore {
       });
       if (seq !== this.threadLoadSeq) return;
       this.activeThread = forked;
+      this.turnsCursor = null;
+      this.turnsHasMore = forked.turns.length >= 20;
       this.threads = [forked.summary, ...this.threads];
       await this.saveSettings({
         ...this.settings,
@@ -691,6 +700,38 @@ export class CodexAppStore {
         this.loadingThreadId = null;
         this.threadLoadKind = null;
       }
+    }
+  }
+
+  async loadOlderTurns(limit = 20): Promise<void> {
+    const active = this.activeThread;
+    if (!active || this.turnsLoadingOlder || !this.turnsHasMore) return;
+    const threadId = active.summary.id;
+    this.turnsLoadingOlder = true;
+    try {
+      const [olderTurns, nextCursor] = await invoke<[TurnRecord[], string | null]>(
+        "list_thread_turns",
+        {
+          threadId,
+          cursor: this.turnsCursor,
+          limit,
+        },
+      );
+      if (this.activeThread?.summary.id !== threadId) return;
+      const existingIds = new Set(this.activeThread.turns.map((turn) => turn.id));
+      const uniqueOlder = olderTurns.filter((turn) => !existingIds.has(turn.id));
+      if (uniqueOlder.length > 0) {
+        this.activeThread = {
+          ...this.activeThread,
+          turns: [...uniqueOlder, ...this.activeThread.turns],
+        };
+      }
+      this.turnsCursor = nextCursor;
+      this.turnsHasMore = Boolean(nextCursor && uniqueOlder.length > 0);
+    } catch (e) {
+      this.uiError = parseUiError(e);
+    } finally {
+      this.turnsLoadingOlder = false;
     }
   }
 

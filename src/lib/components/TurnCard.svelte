@@ -2,7 +2,6 @@
   import { appStore } from "../stores/app.svelte";
   import type { TurnRecord } from "../types/domain";
   import { basename } from "../utils/format";
-  import ConfirmModal from "./ConfirmModal.svelte";
   import Icon from "./Icon.svelte";
   import MarkdownBlock from "./MarkdownBlock.svelte";
   import ToolCallCard from "./ToolCallCard.svelte";
@@ -10,10 +9,10 @@
   interface Props {
     turn: TurnRecord;
     index: number;
+    onRequestRevert?: (turnId: string) => void;
   }
 
-  let { turn, index }: Props = $props();
-  let confirmRevert = $state(false);
+  let { turn, index, onRequestRevert }: Props = $props();
 
   let isActive = $derived(
     turn.state === "running" || turn.state === "pending" || turn.state === "waitingApproval",
@@ -107,7 +106,7 @@
         type="button"
         class="turn-revert-btn"
         title="Revert conversation history before this turn"
-        onclick={() => (confirmRevert = true)}
+        onclick={() => onRequestRevert?.(turn.id)}
       >
         <Icon name="refresh" size={11} />
         <span>Revert before turn</span>
@@ -115,19 +114,6 @@
     </div>
   {/if}
 </article>
-
-<ConfirmModal
-  open={confirmRevert}
-  title="Revert Conversation"
-  message="Remove this turn and all later turns from persisted conversation history? Local file edits are not reverted."
-  confirmLabel="Revert"
-  onConfirm={() => {
-    const tid = appStore.activeThread?.summary.id;
-    confirmRevert = false;
-    if (tid) void appStore.revertThread(tid, turn.id);
-  }}
-  onCancel={() => (confirmRevert = false)}
-/>
 
 <style>
   .turn-card {

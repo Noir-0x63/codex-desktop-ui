@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { createVirtualizer } from "@tanstack/svelte-virtual";
   import { appStore } from "../stores/app.svelte";
   import {
     isUpwardScrollKey,
@@ -10,6 +11,7 @@
   } from "../utils/scrollPin";
   import ApprovalBanner from "./ApprovalBanner.svelte";
   import Composer from "./Composer.svelte";
+  import ConfirmModal from "./ConfirmModal.svelte";
   import Icon from "./Icon.svelte";
   import OnboardingEmpty from "./OnboardingEmpty.svelte";
   import TurnCard from "./TurnCard.svelte";
@@ -20,6 +22,31 @@
   let lastThreadId = $state<string | undefined>(undefined);
   let lastScrollTop = 0;
   let pendingPinRaf: number | null = null;
+  let pendingRevertTurnId = $state<string | null>(null);
+
+  const virtualizer = createVirtualizer<HTMLDivElement, HTMLDivElement>({
+    count: 0,
+    getScrollElement: () => scrollEl,
+    estimateSize: () => 180,
+    overscan: 4,
+    getItemKey: (index) => appStore.activeThread?.turns[index]?.id ?? index,
+  });
+
+  function measureTurnRow(node: HTMLDivElement) {
+    $virtualizer.measureElement(node);
+    const ro = new ResizeObserver(() => {
+      $virtualizer.measureElement(node);
+    });
+    ro.observe(node);
+    return {
+      update() {
+        $virtualizer.measureElement(node);
+      },
+      destroy() {
+        ro.disconnect();
+      },
+    };
+  }
 
   let activeThreadApprovals = $derived(
     appStore.pendingApprovals.filter(
@@ -149,6 +176,16 @@
       ro.disconnect();
     };
   });
+
+  $effect(() => {
+    const count = appStore.activeThread?.turns.length ?? 0;
+    const scroller = scrollEl;
+    $virtualizer.setOptions({
+      count,
+      getScrollElement: () => scroller,
+      getItemKey: (index) => appStore.activeThread?.turns[index]?.id ?? index,
+    });
+  });
 </script>
 
 <main class="conversation-pane">
@@ -213,9 +250,43 @@
             </div>
           {/if}
 
-          {#each appStore.activeThread.turns as turn, idx (turn.id)}
-            <TurnCard {turn} index={idx} />
-          {/each}
+          {#if appStore.turnsHasMore}
+            <div class="load-older-wrap">
+              <button
+                type="button"
+                class="btn load-older-btn"
+                disabled={appStore.turnsLoadingOlder}
+                onclick={() => void appStore.loadOlderTurns()}
+              >
+                {appStore.turnsLoadingOlder ? "Loading earlier turns..." : "Load earlier turns"}
+              </button>
+            </div>
+          {/if}
+
+          {#if appStore.activeThread.turns.length > 0}
+            <div
+              class="turns-virtual-list"
+              style={`height: ${$virtualizer.getTotalSize()}px;`}
+            >
+              {#each $virtualizer.getVirtualItems() as row (row.key)}
+                {@const turn = appStore.activeThread.turns[row.index]}
+                {#if turn}
+                  <div
+                    class="turns-virtual-row"
+                    data-index={row.index}
+                    style={`transform: translateY(${row.start}px);`}
+                    use:measureTurnRow
+                  >
+                    <TurnCard
+                      {turn}
+                      index={row.index}
+                      onRequestRevert={(turnId) => (pendingRevertTurnId = turnId)}
+                    />
+                  </div>
+                {/if}
+              {/each}
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -251,6 +322,22 @@
     </div>
   {/if}
 </main>
+
+<ConfirmModal
+  open={pendingRevertTurnId !== null}
+  title="Revert Conversation"
+  message="Remove this turn and all later turns from persisted conversation history? Local file edits are not reverted."
+  confirmLabel="Revert"
+  onConfirm={() => {
+    const tid = appStore.activeThread?.summary.id;
+    const targetTurnId = pendingRevertTurnId;
+    pendingRevertTurnId = null;
+    if (tid && targetTurnId) {
+      void appStore.revertThread(tid, targetTurnId);
+    }
+  }}
+  onCancel={() => (pendingRevertTurnId = null)}
+/>
 
 <style>
   .conversation-pane {
@@ -456,5 +543,27 @@
 
   .skeleton-line.medium {
     width: 66%;
+  }
+  .load-older-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 4px 0 10px;
+  }
+
+  .load-older-btn {
+    font-size: var(--text-xs);
+  }
+
+  .turns-virtual-list {
+    position: relative;
+    width: 100%;
+  }
+
+  .turns-virtual-row {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    padding-bottom: 18px;
   }
 </style>

@@ -1440,4 +1440,45 @@ describe("CodexAppStore memoized diffs & inspector state persistence", () => {
     expect(store.threadLoadKind).toBeNull();
     expect(store.activeThread?.summary.id).toBe("t-2");
   });
+
+  it("loads older turns via list_thread_turns, deduplicates by id, and updates turnsCursor", async () => {
+    const store = new CodexAppStore();
+    const existingTurn: TurnRecord = {
+      id: "turn-2",
+      rootTurnId: null,
+      state: "completed",
+      items: [],
+      diff: null,
+      planExplanation: null,
+      planSteps: [],
+      errorMessage: null,
+      startedAt: 2,
+      completedAt: 3,
+      durationMs: 1,
+    };
+    const olderTurn: TurnRecord = {
+      ...existingTurn,
+      id: "turn-1",
+      startedAt: 1,
+      completedAt: 2,
+    };
+    store.activeThread = {
+      summary: makeSummary("t-page"),
+      turns: [existingTurn],
+    };
+    store.turnsHasMore = true;
+
+    vi.mocked(invoke).mockImplementation((cmd: string) => {
+      if (cmd === "list_thread_turns") {
+        return Promise.resolve([[olderTurn, existingTurn], "cursor-2"]);
+      }
+      return Promise.resolve(null);
+    });
+
+    await store.loadOlderTurns(20);
+    expect(store.activeThread?.turns.map((t) => t.id)).toEqual(["turn-1", "turn-2"]);
+    expect(store.turnsCursor).toBe("cursor-2");
+    expect(store.turnsHasMore).toBe(true);
+    expect(store.turnsLoadingOlder).toBe(false);
+  });
 });

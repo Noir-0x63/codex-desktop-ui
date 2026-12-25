@@ -325,19 +325,23 @@ export class CodexAppStore {
     try {
       this.status = await invoke<CodexStatus>("connect_stream", { onEvent: channel });
       if (this.status.processState === "ready") {
-        await Promise.all([
+        const savedThreadId = this.settings.activeThreadId;
+        const criticalTasks: Array<Promise<unknown>> = [
           this.refreshModels(),
           this.refreshThreads(true),
+        ];
+        if (savedThreadId) {
+          criticalTasks.push(
+            this.openThread(savedThreadId, false, true).catch(async () => {
+              await this.saveSettings({ ...this.settings, activeThreadId: null });
+            }),
+          );
+        }
+        void Promise.allSettled([
           this.refreshSections(),
           this.refreshSkills(false),
         ]);
-        if (this.settings.activeThreadId) {
-          try {
-            await this.openThread(this.settings.activeThreadId, false, true);
-          } catch {
-            await this.saveSettings({ ...this.settings, activeThreadId: null });
-          }
-        }
+        await Promise.all(criticalTasks);
       }
     } catch (e) {
       this.uiError = parseUiError(e);
@@ -426,16 +430,20 @@ export class CodexAppStore {
     try {
       this.status = await invoke<CodexStatus>("restart_codex_server");
       if (this.status.processState === "ready") {
-        await Promise.all([this.refreshModels(), this.refreshThreads(true)]);
+        const tasks: Array<Promise<unknown>> = [
+          this.refreshModels(),
+          this.refreshThreads(true),
+        ];
         if (this.activeThread) {
-          await this.openThread(this.activeThread.summary.id, true);
+          tasks.push(this.openThread(this.activeThread.summary.id, true));
         } else if (this.settings.activeThreadId) {
-          try {
-            await this.openThread(this.settings.activeThreadId, false, true);
-          } catch {
-            await this.saveSettings({ ...this.settings, activeThreadId: null });
-          }
+          tasks.push(
+            this.openThread(this.settings.activeThreadId, false, true).catch(async () => {
+              await this.saveSettings({ ...this.settings, activeThreadId: null });
+            }),
+          );
         }
+        await Promise.all(tasks);
       }
     } catch (e) {
       this.uiError = parseUiError(e);
@@ -447,24 +455,29 @@ export class CodexAppStore {
       const list = await invoke<ModelOption[]>("list_models");
       this.models = list;
       const savedModel = this.settings.defaultModel;
-      const preferred = savedModel
-        ? (list.find((m) => m.model === savedModel || m.id === savedModel) ?? null)
+      const threadModel = !savedModel ? (this.activeThread?.summary.model ?? null) : null;
+      const targetModel = savedModel ?? threadModel;
+      const preferred = targetModel
+        ? (list.find((m) => m.model === targetModel || m.id === targetModel) ?? null)
         : null;
       const chosen = preferred ?? list.find((m) => m.isDefault) ?? list[0] ?? null;
       if (chosen) {
         this.selectedModel = chosen.model;
         const savedEffort = this.settings.defaultEffort;
+        const threadEffort = !savedEffort ? (this.activeThread?.summary.reasoningEffort ?? null) : null;
+        const targetEffort = savedEffort ?? threadEffort;
         const effortSupported =
-          savedEffort &&
+          targetEffort &&
           (chosen.supportedReasoningEfforts.length === 0 ||
-            chosen.supportedReasoningEfforts.some((e) => e.effort === savedEffort));
+            chosen.supportedReasoningEfforts.some((e) => e.effort === targetEffort));
         this.selectedEffort = effortSupported
-          ? savedEffort
+          ? targetEffort
           : (chosen.defaultReasoningEffort ?? "medium");
-      } else if (savedModel) {
-        this.selectedModel = savedModel;
-        if (this.settings.defaultEffort) {
-          this.selectedEffort = this.settings.defaultEffort;
+      } else if (targetModel) {
+        this.selectedModel = targetModel;
+        const targetEffort = this.settings.defaultEffort ?? this.activeThread?.summary.reasoningEffort;
+        if (targetEffort) {
+          this.selectedEffort = targetEffort;
         }
       }
     } catch (e) {
@@ -569,10 +582,12 @@ export class CodexAppStore {
         detail.summary,
         ...this.threads.filter((t) => t.id !== detail.summary.id),
       ];
-      await this.saveSettings({
-        ...this.settings,
-        activeThreadId: detail.summary.id,
-      });
+      if (this.settings.activeThreadId !== detail.summary.id) {
+        await this.saveSettings({
+          ...this.settings,
+          activeThreadId: detail.summary.id,
+        });
+      }
     } catch (e) {
       if (seq === this.threadLoadSeq) {
         this.uiError = parseUiError(e);
@@ -612,10 +627,12 @@ export class CodexAppStore {
       if (!this.settings.defaultEffort && detail.summary.reasoningEffort) {
         this.selectedEffort = detail.summary.reasoningEffort;
       }
-      await this.saveSettings({
-        ...this.settings,
-        activeThreadId: detail.summary.id,
-      });
+      if (this.settings.activeThreadId !== detail.summary.id) {
+        await this.saveSettings({
+          ...this.settings,
+          activeThreadId: detail.summary.id,
+        });
+      }
     } catch (e) {
       if (seq !== this.threadLoadSeq) return;
       if (rethrow) {

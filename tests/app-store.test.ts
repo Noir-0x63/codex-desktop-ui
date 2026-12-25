@@ -1052,3 +1052,259 @@ describe("CodexAppStore extended protocol & steering", () => {
     ]);
   });
 });
+
+describe("CodexAppStore parallel bootstrap & cold-start guarantees", () => {
+  it("opens activeThreadId without waiting for slow skills/sections and skips redundant settings save", async () => {
+    const store = new CodexAppStore();
+    const mockedInvoke = vi.mocked(invoke);
+
+    let resolveSkills!: (v: unknown) => void;
+    let resolveSections!: (v: unknown) => void;
+    const skillsPending = new Promise((r) => {
+      resolveSkills = r;
+    });
+    const sectionsPending = new Promise((r) => {
+      resolveSections = r;
+    });
+
+    const callOrder: string[] = [];
+    let updateSettingsCalls = 0;
+
+    const savedSettings: AppSettings = {
+      recentProjects: ["/tmp/project"],
+      activeProject: "/tmp/project",
+      activeThreadId: "t-fast",
+      sidebarOpen: true,
+      theme: "dark",
+      reducedMotion: false,
+      textSize: "default",
+      activityVerbosity: "normal",
+      experimentalFeatures: false,
+      codexBinaryOverride: null,
+      defaultModel: null,
+      defaultEffort: null,
+      defaultApprovalPolicy: "on-request",
+      defaultSandboxMode: "workspace-write",
+      windowBounds: { width: 1280, height: 760 },
+    };
+
+    const savedDetail: ThreadDetail = {
+      summary: {
+        ...makeSummary("t-fast"),
+        model: "gpt-5.3",
+        reasoningEffort: "low",
+      },
+      turns: [],
+    };
+
+    mockedInvoke.mockImplementation(async (cmd, args) => {
+      callOrder.push(cmd);
+      switch (cmd) {
+        case "get_settings":
+          return savedSettings;
+        case "connect_stream":
+          return {
+            installed: true,
+            binaryPath: "/usr/bin/codex",
+            version: "0.167.0",
+            appServerAvailable: true,
+            processState: "ready",
+            codexHome: "/tmp/.codex",
+            platformOs: "linux",
+            accountSummary: null,
+            lastError: null,
+            handshakeDurationMs: 8,
+          };
+        case "list_models":
+          return [];
+        case "list_threads":
+          return { threads: [savedDetail.summary], nextCursor: null };
+        case "resume_thread":
+          return savedDetail;
+        case "update_settings":
+          updateSettingsCalls++;
+          return (args as { settings: AppSettings }).settings;
+        case "codex_rpc": {
+          const method = (args as { method?: string })?.method;
+          if (method === "skills/list") return skillsPending;
+          if (method === "threadSection/list") return sectionsPending;
+          return undefined;
+        }
+        default:
+          return undefined;
+      }
+    });
+
+    await store.bootstrap();
+
+    expect(store.activeThread?.summary.id).toBe("t-fast");
+    expect(callOrder).toContain("resume_thread");
+    expect(updateSettingsCalls).toBe(0);
+
+    resolveSkills({ data: [] });
+    resolveSections({ sections: [] });
+  });
+
+  it("preserves activeThread model and effort when resume_thread resolves before list_models", async () => {
+    const store = new CodexAppStore();
+    const mockedInvoke = vi.mocked(invoke);
+
+    let resolveModels!: (v: ModelOption[]) => void;
+    const modelsPromise = new Promise<ModelOption[]>((r) => {
+      resolveModels = r;
+    });
+
+    const savedSettings: AppSettings = {
+      recentProjects: ["/tmp/project"],
+      activeProject: "/tmp/project",
+      activeThreadId: "t-race",
+      sidebarOpen: true,
+      theme: "dark",
+      reducedMotion: false,
+      textSize: "default",
+      activityVerbosity: "normal",
+      experimentalFeatures: false,
+      codexBinaryOverride: null,
+      defaultModel: null,
+      defaultEffort: null,
+      defaultApprovalPolicy: "on-request",
+      defaultSandboxMode: "workspace-write",
+      windowBounds: { width: 1280, height: 760 },
+    };
+
+    const models: ModelOption[] = [
+      {
+        id: "m-default",
+        model: "gpt-5.4",
+        displayName: "GPT-5.4",
+        description: "",
+        isDefault: true,
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [{ effort: "medium", description: "Balanced" }],
+        inputModalities: ["text"],
+        supportsMultiAgent: false,
+      },
+      {
+        id: "m-thread",
+        model: "gpt-5.3",
+        displayName: "GPT-5.3",
+        description: "",
+        isDefault: false,
+        defaultReasoningEffort: "medium",
+        supportedReasoningEfforts: [
+          { effort: "low", description: "Fast" },
+          { effort: "medium", description: "Balanced" },
+        ],
+        inputModalities: ["text"],
+        supportsMultiAgent: false,
+      },
+    ];
+
+    const savedDetail: ThreadDetail = {
+      summary: {
+        ...makeSummary("t-race"),
+        model: "gpt-5.3",
+        reasoningEffort: "low",
+      },
+      turns: [],
+    };
+
+    mockedInvoke.mockImplementation(async (cmd) => {
+      switch (cmd) {
+        case "get_settings":
+          return savedSettings;
+        case "connect_stream":
+          return {
+            installed: true,
+            binaryPath: "/usr/bin/codex",
+            version: "0.167.0",
+            appServerAvailable: true,
+            processState: "ready",
+            codexHome: "/tmp/.codex",
+            platformOs: "linux",
+            accountSummary: null,
+            lastError: null,
+            handshakeDurationMs: 5,
+          };
+        case "list_models":
+          return modelsPromise;
+        case "list_threads":
+          return { threads: [savedDetail.summary], nextCursor: null };
+        case "resume_thread":
+          return savedDetail;
+        default:
+          return undefined;
+      }
+    });
+
+    const bootPromise = store.bootstrap();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(store.activeThread?.summary.id).toBe("t-race");
+    expect(store.selectedModel).toBe("gpt-5.3");
+    expect(store.selectedEffort).toBe("low");
+
+    resolveModels(models);
+    await bootPromise;
+
+    expect(store.selectedModel).toBe("gpt-5.3");
+    expect(store.selectedEffort).toBe("low");
+  });
+
+  it("isolates non-critical skills and sections failures during bootstrap", async () => {
+    const store = new CodexAppStore();
+    const mockedInvoke = vi.mocked(invoke);
+
+    const savedSettings: AppSettings = {
+      recentProjects: ["/tmp/project"],
+      activeProject: "/tmp/project",
+      activeThreadId: "t-ok",
+      sidebarOpen: true,
+      theme: "dark",
+      reducedMotion: false,
+      textSize: "default",
+      activityVerbosity: "normal",
+      experimentalFeatures: false,
+      codexBinaryOverride: null,
+      defaultModel: null,
+      defaultEffort: null,
+      defaultApprovalPolicy: "on-request",
+      defaultSandboxMode: "workspace-write",
+      windowBounds: { width: 1280, height: 760 },
+    };
+
+    mockedInvoke.mockImplementation(async (cmd) => {
+      switch (cmd) {
+        case "get_settings":
+          return savedSettings;
+        case "connect_stream":
+          return {
+            installed: true,
+            binaryPath: "/usr/bin/codex",
+            version: "0.167.0",
+            appServerAvailable: true,
+            processState: "ready",
+            codexHome: "/tmp/.codex",
+            platformOs: "linux",
+            accountSummary: null,
+            lastError: null,
+            handshakeDurationMs: 5,
+          };
+        case "list_models":
+          return [];
+        case "list_threads":
+          return { threads: [makeSummary("t-ok")], nextCursor: null };
+        case "resume_thread":
+          return { summary: makeSummary("t-ok"), turns: [] };
+        case "codex_rpc":
+          throw new Error("RPC unavailable");
+        default:
+          return undefined;
+      }
+    });
+
+    await store.bootstrap();
+
+    expect(store.activeThread?.summary.id).toBe("t-ok");
+    expect(store.uiError).toBeNull();
+  });
+});

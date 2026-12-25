@@ -72,16 +72,33 @@ fn is_executable_file(path: &Path) -> bool {
 pub async fn probe_codex(override_path: Option<&str>) -> Result<DiscoveredCodex, AppError> {
     let binary_path = resolve_codex_binary(override_path)?;
 
-    let version_output = tokio::time::timeout(
-        PROBE_TIMEOUT,
-        Command::new(&binary_path)
-            .arg("--version")
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| AppError::Process("Timed out checking codex --version".to_string()))?
-    .map_err(|e| AppError::Process(format!("Failed to execute codex --version: {e}")))?;
+    let version_fut = async {
+        tokio::time::timeout(
+            PROBE_TIMEOUT,
+            Command::new(&binary_path)
+                .arg("--version")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| AppError::Process("Timed out checking codex --version".to_string()))?
+        .map_err(|e| AppError::Process(format!("Failed to execute codex --version: {e}")))
+    };
+
+    let app_server_fut = async {
+        tokio::time::timeout(
+            PROBE_TIMEOUT,
+            Command::new(&binary_path)
+                .args(["app-server", "--help"])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| AppError::Process("Timed out probing codex app-server --help".to_string()))?
+        .map_err(|e| AppError::Process(format!("Failed to probe codex app-server --help: {e}")))
+    };
+
+    let (version_output, app_server_output) = tokio::try_join!(version_fut, app_server_fut)?;
 
     if !version_output.status.success() {
         let stderr = String::from_utf8_lossy(&version_output.stderr);
@@ -96,17 +113,6 @@ pub async fn probe_codex(override_path: Option<&str>) -> Result<DiscoveredCodex,
         .trim()
         .to_string();
 
-    let app_server_output = tokio::time::timeout(
-        PROBE_TIMEOUT,
-        Command::new(&binary_path)
-            .args(["app-server", "--help"])
-            .kill_on_drop(true)
-            .output(),
-    )
-    .await
-    .map_err(|_| AppError::Process("Timed out probing codex app-server --help".to_string()))?
-    .map_err(|e| AppError::Process(format!("Failed to probe codex app-server --help: {e}")))?;
-
     let app_server_available = app_server_output.status.success();
     if !app_server_available {
         return Err(AppError::CodexIncompatible(
@@ -119,4 +125,72 @@ pub async fn probe_codex(override_path: Option<&str>) -> Result<DiscoveredCodex,
         version,
         app_server_available,
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Instant;
+
+    #[tokio::test]
+    async fn probes_version_and_app_server_in_parallel() {
+        let dir = std::env::temp_dir().join(format!("codex-probe-par-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let script_path = dir.join("mock-codex");
+        let script = "#!/bin/sh
+sleep 0.15
+if [ "$1" = "--version" ]; then
+  echo "codex-cli 0.167.0"
+  exit 0
+fi
+if [ "$1" = "app-server" ] && [ "$2" = "--help" ]; then
+  echo "usage: codex app-server"
+  exit 0
+fi
+exit 1
+";
+        std::fs::write(&script_path, script).expect("write mock script");
+        let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).expect("chmod");
+
+        let started = Instant::now();
+        let res = probe_codex(script_path.to_str())
+            .await
+            .expect("parallel probe succeeds");
+        let elapsed_ms = started.elapsed().as_millis();
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert_eq!(res.version, "codex-cli 0.167.0");
+        assert!(res.app_server_available);
+        assert!(elapsed_ms < 270, "expected parallel probe < 270ms, got {elapsed_ms}ms");
+    }
+
+    #[tokio::test]
+    async fn rejects_incompatible_cli_without_app_server() {
+        let dir = std::env::temp_dir().join(format!("codex-probe-incompat-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let script_path = dir.join("mock-codex-old");
+        let script = "#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "codex-cli 0.1.0"
+  exit 0
+fi
+exit 2
+";
+        std::fs::write(&script_path, script).expect("write mock script");
+        let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).expect("chmod");
+
+        let err = probe_codex(script_path.to_str())
+            .await
+            .expect_err("should fail without app-server");
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(matches!(err, AppError::CodexIncompatible(_)));
+    }
 }

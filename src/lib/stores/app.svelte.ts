@@ -165,6 +165,7 @@ export class CodexAppStore {
   models = $state<ModelOption[]>([]);
   threads = $state<ThreadSummary[]>([]);
   threadsCursor = $state<string | null>(null);
+  activeSectionFilter = $state<string | null>(null);
   threadsLoading = $state(false);
   showArchived = $state(false);
   searchQuery = $state("");
@@ -519,6 +520,7 @@ export class CodexAppStore {
     this.searchQuery = "";
     this.showArchived = false;
     this.threadsCursor = null;
+    this.activeSectionFilter = null;
     this.uiError = null;
     try {
       const updated = await invoke<AppSettings>("select_project", { projectPath });
@@ -569,6 +571,43 @@ export class CodexAppStore {
       if (seq === this.threadsListSeq) {
         this.threadsLoading = false;
       }
+    }
+  }
+
+  async setSectionFilter(sectionId: string | null): Promise<void> {
+    this.activeSectionFilter = sectionId;
+    if (!sectionId) return;
+    if (this.threads.some((t) => t.sectionId === sectionId)) return;
+    await this.loadMoreForSection(sectionId, 0, 5);
+  }
+
+  async loadMoreThreads(): Promise<void> {
+    const sectionId = this.activeSectionFilter;
+    if (!sectionId) {
+      await this.refreshThreads(false);
+      return;
+    }
+    const beforeCount = this.threads.filter((t) => t.sectionId === sectionId).length;
+    await this.loadMoreForSection(sectionId, beforeCount, 5);
+  }
+
+  private async loadMoreForSection(
+    sectionId: string,
+    baselineCount: number,
+    maxPages: number,
+  ): Promise<void> {
+    let fetched = 0;
+    while (
+      fetched < maxPages &&
+      this.activeSectionFilter === sectionId &&
+      this.threadsCursor !== null
+    ) {
+      const prevCursor = this.threadsCursor;
+      await this.refreshThreads(false);
+      fetched += 1;
+      const currentCount = this.threads.filter((t) => t.sectionId === sectionId).length;
+      if (currentCount > baselineCount) break;
+      if (this.threadsCursor === prevCursor) break;
     }
   }
 

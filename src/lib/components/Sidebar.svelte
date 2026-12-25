@@ -18,7 +18,6 @@
   let renameInputEl = $state<HTMLInputElement | null>(null);
   let deleteTarget = $state<ThreadSummary | null>(null);
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
-  let activeSectionFilter = $state<string | null>(null);
   let showNewSectionInput = $state(false);
   let newSectionName = $state("");
   let goalModalThread = $state<ThreadSummary | null>(null);
@@ -27,8 +26,8 @@
   let sectionPickerThread = $state<ThreadSummary | null>(null);
 
   let visibleThreads = $derived(
-    activeSectionFilter
-      ? appStore.threads.filter((t) => t.sectionId === activeSectionFilter)
+    appStore.activeSectionFilter
+      ? appStore.threads.filter((t) => t.sectionId === appStore.activeSectionFilter)
       : appStore.threads,
   );
 
@@ -256,17 +255,17 @@
           <button
             type="button"
             class="section-pill"
-            class:active={activeSectionFilter === null}
-            onclick={() => (activeSectionFilter = null)}
+            class:active={appStore.activeSectionFilter === null}
+            onclick={() => void appStore.setSectionFilter(null)}
           >
             All
           </button>
           {#each appStore.sections as sec (sec.id)}
-            <div class="section-chip" class:active={activeSectionFilter === sec.id}>
+            <div class="section-chip" class:active={appStore.activeSectionFilter === sec.id}>
               <button
                 type="button"
                 class="section-chip-btn"
-                onclick={() => (activeSectionFilter = activeSectionFilter === sec.id ? null : sec.id)}
+                onclick={() => void appStore.setSectionFilter(appStore.activeSectionFilter === sec.id ? null : sec.id)}
               >
                 {sec.name}
               </button>
@@ -287,7 +286,9 @@
   {/if}
 
   <div class="thread-list" role="list" onscroll={() => (openThreadMenuId = null)}>
-    {#if visibleThreads.length === 0 && !appStore.threadsLoading}
+    {#if visibleThreads.length === 0 && appStore.threadsLoading}
+      <div class="thread-empty" role="status">Loading matching threads...</div>
+    {:else if visibleThreads.length === 0}
       <div class="thread-empty">
         {appStore.showArchived ? "No archived threads" : "No threads match"}
       </div>
@@ -370,7 +371,7 @@
         type="button"
         class="btn load-more"
         disabled={appStore.threadsLoading}
-        onclick={() => appStore.refreshThreads(false)}
+        onclick={() => void appStore.loadMoreThreads()}
       >
         {appStore.threadsLoading ? "Loading..." : "Load more"}
       </button>

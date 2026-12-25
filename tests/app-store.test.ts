@@ -1481,4 +1481,32 @@ describe("CodexAppStore memoized diffs & inspector state persistence", () => {
     expect(store.turnsHasMore).toBe(true);
     expect(store.turnsLoadingOlder).toBe(false);
   });
+
+  it("auto-paginates when filtering by section until a matching thread is loaded", async () => {
+    const store = new CodexAppStore();
+    store.threads = [{ ...makeSummary("t-a"), sectionId: "sec-1", sectionName: "One" }];
+    store.threadsCursor = "cursor-1";
+
+    vi.mocked(invoke).mockImplementation((cmd: string, rawArgs?: unknown) => {
+      const args = rawArgs as Record<string, unknown> | undefined;
+      if (cmd === "list_threads" && args?.cursor === "cursor-1") {
+        return Promise.resolve({
+          threads: [{ ...makeSummary("t-b"), sectionId: "sec-1", sectionName: "One" }],
+          nextCursor: "cursor-2",
+        });
+      }
+      if (cmd === "list_threads" && args?.cursor === "cursor-2") {
+        return Promise.resolve({
+          threads: [{ ...makeSummary("t-c"), sectionId: "sec-2", sectionName: "Two" }],
+          nextCursor: null,
+        });
+      }
+      return Promise.resolve(null);
+    });
+
+    await store.setSectionFilter("sec-2");
+    expect(store.activeSectionFilter).toBe("sec-2");
+    expect(store.threads.some((t) => t.id === "t-c" && t.sectionId === "sec-2")).toBe(true);
+    expect(store.threadsCursor).toBeNull();
+  });
 });

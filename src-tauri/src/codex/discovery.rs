@@ -138,7 +138,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("codex-probe-par-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let script_path = dir.join("mock-codex");
-        let script = "#!/bin/sh
+        let script = r#"#!/bin/sh
 sleep 0.15
 if [ "$1" = "--version" ]; then
   echo "codex-cli 0.167.0"
@@ -149,7 +149,7 @@ if [ "$1" = "app-server" ] && [ "$2" = "--help" ]; then
   exit 0
 fi
 exit 1
-";
+"#;
         std::fs::write(&script_path, script).expect("write mock script");
         let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
         perms.set_mode(0o755);
@@ -173,13 +173,13 @@ exit 1
         let dir = std::env::temp_dir().join(format!("codex-probe-incompat-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let script_path = dir.join("mock-codex-old");
-        let script = "#!/bin/sh
+        let script = r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "codex-cli 0.1.0"
   exit 0
 fi
 exit 2
-";
+"#;
         std::fs::write(&script_path, script).expect("write mock script");
         let mut perms = std::fs::metadata(&script_path).expect("meta").permissions();
         perms.set_mode(0o755);

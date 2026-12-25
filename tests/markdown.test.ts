@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearMarkdownBlockCache,
+  getMarkdownBlockRenderCount,
+  getMarkdownRenderRevision,
   isSafeExternalUrl,
   isSafeKatexStyle,
   preloadLanguages,
   preloadMath,
   renderSafeMarkdown,
+  renderSafeMarkdownBlock,
+  renderSafeMarkdownBlockSync,
   renderSafeMarkdownSync,
   sanitizeRawSvg,
 } from "../src/lib/utils/markdown";
+import { splitStableMarkdownBlocks } from "../src/lib/utils/markdownBlocks";
 
 describe("markdown sanitization", () => {
   it("strips script tags, iframes, and event handlers", async () => {
@@ -89,5 +95,96 @@ describe("markdown sanitization", () => {
     expect(cleanSvg).toContain("<rect");
     expect(cleanSvg).not.toContain("<script");
     expect(cleanSvg).not.toContain("onload");
+  });
+});
+
+describe("incremental markdown block partitioning and cache", () => {
+  it("keeps unclosed code and mermaid fences in activeTail during streaming", () => {
+    const partial = [
+      "First paragraph.",
+      "",
+      "```mermaid",
+      "graph TD",
+      "  A --> B",
+    ].join("\n");
+
+    const duringStream = splitStableMarkdownBlocks(partial, true);
+    expect(duringStream.committed).toHaveLength(1);
+    expect(duringStream.committed[0]?.source).toBe("First paragraph.");
+    expect(duringStream.activeTail).toContain("```mermaid");
+
+    const closed = `${partial}\n\`\`\`\n\n`;
+    const afterClose = splitStableMarkdownBlocks(closed, true);
+    expect(afterClose.committed).toHaveLength(2);
+    expect(afterClose.committed[0]?.key).toBe(duringStream.committed[0]?.key);
+    expect(afterClose.committed[1]?.source).toContain("A --> B");
+    expect(afterClose.activeTail).toBe("");
+  });
+
+  it("never splits unclosed display math, loose lists, or multi-paragraph blockquotes", () => {
+    const unclosedMath = "Intro\n\n$$\nx^2 +\n\ny^2";
+    const mathPart = splitStableMarkdownBlocks(unclosedMath, true);
+    expect(mathPart.committed).toHaveLength(1);
+    expect(mathPart.activeTail).toContain("x^2 +");
+    expect(mathPart.activeTail).toContain("y^2");
+
+    const looseList = "1. First item\n\n2. Second item\n\n3. Third item";
+    const listPart = splitStableMarkdownBlocks(looseList, false);
+    expect(listPart.committed).toHaveLength(1);
+    expect(listPart.committed[0]?.source).toBe(looseList);
+
+    const quote = "> Line one\n\n> Line two";
+    const quotePart = splitStableMarkdownBlocks(quote, false);
+    expect(quotePart.committed).toHaveLength(1);
+    expect(quotePart.committed[0]?.source).toBe(quote);
+  });
+
+  it("preserves committed block keys and incurs zero redundant renders across streaming deltas", async () => {
+    clearMarkdownBlockCache();
+    await renderSafeMarkdownBlock("warmup");
+    clearMarkdownBlockCache();
+
+    const stablePrefix = [
+      "## Architecture",
+      "",
+      "```ts\nconst stable = true;\n```",
+      "",
+      "Finalized paragraph.",
+      "",
+      "",
+    ].join("\n");
+
+    const delta1 = `${stablePrefix}Streaming word one`;
+    const p1 = splitStableMarkdownBlocks(delta1, true);
+    expect(p1.committed).toHaveLength(3);
+    for (const chunk of p1.committed) {
+      expect(renderSafeMarkdownBlockSync(chunk.source)).not.toBeNull();
+    }
+    expect(getMarkdownBlockRenderCount()).toBe(3);
+
+    const delta2 = `${stablePrefix}Streaming word one two three`;
+    const p2 = splitStableMarkdownBlocks(delta2, true);
+    expect(p2.committed.map((c) => c.key)).toEqual(p1.committed.map((c) => c.key));
+    for (const chunk of p2.committed) {
+      expect(renderSafeMarkdownBlockSync(chunk.source)).not.toBeNull();
+    }
+    expect(getMarkdownBlockRenderCount()).toBe(3);
+  });
+
+  it("invalidates cached block output when a newly loaded language increments render revision", async () => {
+    clearMarkdownBlockCache();
+    const rustSnippet = "```rust\nfn main() { println!(\"ok\"); }\n```";
+    const revBefore = getMarkdownRenderRevision();
+    const firstHtml = await renderSafeMarkdownBlock(rustSnippet);
+    expect(getMarkdownBlockRenderCount()).toBe(1);
+
+    const loaded = await preloadLanguages(rustSnippet);
+    if (loaded) {
+      expect(getMarkdownRenderRevision()).toBeGreaterThan(revBefore);
+      const secondHtml = renderSafeMarkdownBlockSync(rustSnippet);
+      expect(secondHtml).not.toBeNull();
+      expect(secondHtml).not.toBe(firstHtml);
+      expect(getMarkdownBlockRenderCount()).toBe(2);
+    }
   });
 });

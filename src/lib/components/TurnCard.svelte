@@ -69,7 +69,7 @@
       {/if}
     {:else if item.kind === "agentMessage"}
       <div class="agent-block">
-        <MarkdownBlock content={item.text} collapsible={true} />
+        <MarkdownBlock content={item.text} collapsible={true} streaming={isActive && idx === turn.items.length - 1} />
       </div>
     {:else if item.kind !== "unknownItem"}
       <ToolCallCard {item} turnActive={isActive} />

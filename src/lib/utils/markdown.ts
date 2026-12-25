@@ -30,6 +30,10 @@ let mermaidSeq = 0;
 let pipelinePromise: Promise<{ md: MarkdownItInstance; purify: typeof DOMPurifyType }> | null = null;
 const loadedLangs = new Set<string>();
 const inFlightLangs = new Map<string, Promise<void>>();
+const MAX_BLOCK_CACHE_ENTRIES = 400;
+let markdownRenderRevision = 0;
+let blockRenderCount = 0;
+const blockHtmlCache = new Map<string, string>();
 
 const ALLOWED_SCHEMES = new Set(["http:", "https:", "mailto:"]);
 
@@ -158,6 +162,7 @@ export async function preloadLanguages(markdown: string): Promise<boolean> {
       if (!loadedLangs.has(lang)) {
         hljs.registerLanguage(lang, langMod.default as Parameters<HLJSApi["registerLanguage"]>[1]);
         loadedLangs.add(lang);
+        markdownRenderRevision += 1;
       }
     })().finally(() => {
       inFlightLangs.delete(lang);
@@ -185,6 +190,7 @@ export async function preloadMath(markdown: string): Promise<boolean> {
     ]).then(([mod]) => {
       const api = (mod.default ?? mod) as unknown as KatexModule;
       katexInstance = api;
+      markdownRenderRevision += 1;
       return api;
     });
   }
@@ -568,6 +574,48 @@ function sanitizeRenderedHtml(
   return template.innerHTML;
 }
 
+export function isMarkdownPipelineReady(): boolean {
+  return mdInstance !== null && purifyInstance !== null;
+}
+
+export async function ensureMarkdownReady(): Promise<void> {
+  await ensureMarkdownPipeline();
+}
+
+export function getMarkdownRenderRevision(): number {
+  return markdownRenderRevision;
+}
+
+export function getMarkdownBlockRenderCount(): number {
+  return blockRenderCount;
+}
+
+export function clearMarkdownBlockCache(): void {
+  blockHtmlCache.clear();
+  blockRenderCount = 0;
+}
+
+function readBlockCache(cacheKey: string): string | undefined {
+  const cached = blockHtmlCache.get(cacheKey);
+  if (cached === undefined) return undefined;
+  blockHtmlCache.delete(cacheKey);
+  blockHtmlCache.set(cacheKey, cached);
+  return cached;
+}
+
+function writeBlockCache(cacheKey: string, html: string): void {
+  if (blockHtmlCache.has(cacheKey)) {
+    blockHtmlCache.delete(cacheKey);
+  }
+  blockHtmlCache.set(cacheKey, html);
+  if (blockHtmlCache.size > MAX_BLOCK_CACHE_ENTRIES) {
+    const oldestKey = blockHtmlCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      blockHtmlCache.delete(oldestKey);
+    }
+  }
+}
+
 export function renderSafeMarkdownSync(source: string): string | null {
   if (!mdInstance || !purifyInstance) return null;
   return sanitizeRenderedHtml(source, mdInstance, purifyInstance);
@@ -576,6 +624,30 @@ export function renderSafeMarkdownSync(source: string): string | null {
 export async function renderSafeMarkdown(source: string): Promise<string> {
   const { md, purify } = await ensureMarkdownPipeline();
   return sanitizeRenderedHtml(source, md, purify);
+}
+
+export function renderSafeMarkdownBlockSync(source: string): string | null {
+  if (!source) return "";
+  if (!mdInstance || !purifyInstance) return null;
+  const cacheKey = `${markdownRenderRevision}\0${source}`;
+  const cached = readBlockCache(cacheKey);
+  if (cached !== undefined) return cached;
+  blockRenderCount += 1;
+  const html = sanitizeRenderedHtml(source, mdInstance, purifyInstance);
+  writeBlockCache(cacheKey, html);
+  return html;
+}
+
+export async function renderSafeMarkdownBlock(source: string): Promise<string> {
+  if (!source) return "";
+  const { md, purify } = await ensureMarkdownPipeline();
+  const cacheKey = `${markdownRenderRevision}\0${source}`;
+  const cached = readBlockCache(cacheKey);
+  if (cached !== undefined) return cached;
+  blockRenderCount += 1;
+  const html = sanitizeRenderedHtml(source, md, purify);
+  writeBlockCache(cacheKey, html);
+  return html;
 }
 
 async function ensureMermaid(): Promise<MermaidApi> {

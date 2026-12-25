@@ -336,7 +336,7 @@
         <span class="plan-title">Plan</span>
       </div>
       <div class="plan-markdown">
-        <MarkdownBlock content={item.text} />
+        <MarkdownBlock content={item.text} streaming={turnActive} />
       </div>
     </div>
   {:else if item.kind === "commandExecution"}

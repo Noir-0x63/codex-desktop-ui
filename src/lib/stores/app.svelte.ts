@@ -223,6 +223,7 @@ export class CodexAppStore {
   fuzzyResults = $state<FuzzyFileResult[]>([]);
 
   draftsByThread = $state<Record<string, string>>({});
+  draftAttachmentsByThread = $state<Record<string, UserInputAttachment[]>>({});
   promptHistoryByThread = $state<Record<string, string[]>>({});
 
   private deltaBuffer: DeltaBuffer = {

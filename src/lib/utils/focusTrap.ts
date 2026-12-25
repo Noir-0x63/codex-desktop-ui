@@ -1,3 +1,7 @@
+import { registerEscapeHandler } from "./escapeStack";
+
+let focusTrapSeq = 0;
+
 export interface FocusTrapOptions {
   active?: boolean;
   onEscape?: () => void;
@@ -26,6 +30,8 @@ export function focusTrap(
   let onEscape = initialOptions.onEscape;
   let previousFocus: HTMLElement | null = null;
   let activated = false;
+  const trapId = `focus-trap-${++focusTrapSeq}`;
+  let unregisterEscape: (() => void) | null = null;
 
   function focusInitial(): void {
     const autoTarget = node.querySelector<HTMLElement>("[data-autofocus]");
@@ -41,6 +47,9 @@ export function focusTrap(
   function activate(): void {
     if (activated) return;
     activated = true;
+    if (onEscape) {
+      unregisterEscape = registerEscapeHandler(trapId, () => onEscape?.());
+    }
     previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     queueMicrotask(() => {
@@ -53,6 +62,10 @@ export function focusTrap(
   function restoreFocus(): void {
     if (!activated) return;
     activated = false;
+    if (unregisterEscape) {
+      unregisterEscape();
+      unregisterEscape = null;
+    }
     if (previousFocus && previousFocus.isConnected) {
       previousFocus.focus();
     }

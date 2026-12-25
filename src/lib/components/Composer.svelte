@@ -2,6 +2,7 @@
   import { open as openDialog } from "@tauri-apps/plugin-dialog";
   import { appStore } from "../stores/app.svelte";
   import type { FuzzyFileResult, SkillMetadata, UserInputAttachment } from "../types/domain";
+  import { registerEscapeHandler } from "../utils/escapeStack";
   import { basename } from "../utils/format";
   import Icon from "./Icon.svelte";
 
@@ -26,9 +27,13 @@
   let atQuery = $state("");
   let atStartIdx = $state(-1);
   let atFiles = $state<FuzzyFileResult[]>([]);
+  let atLoading = $state(false);
   let atSelectedIdx = $state(0);
   let atTimer: ReturnType<typeof setTimeout> | null = null;
   let atSeq = 0;
+  let resizeRaf: number | null = null;
+  const atCache = new Map<string, FuzzyFileResult[]>();
+  const MAX_AT_CACHE_ENTRIES = 64;
 
   let slashOpen = $state(false);
   let slashSelectedIdx = $state(0);
@@ -64,22 +69,81 @@
     return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
   });
 
-  function resizeTextarea(): void {
+  function setAttachments(next: UserInputAttachment[]): void {
+    attachments = next;
+    if (next.length > 0) {
+      appStore.draftAttachmentsByThread[threadId] = next;
+    } else {
+      delete appStore.draftAttachmentsByThread[threadId];
+    }
+  }
+
+  function scheduleResizeTextarea(): void {
     if (!textareaEl) return;
-    textareaEl.style.height = "auto";
-    textareaEl.style.height = `${Math.min(textareaEl.scrollHeight, 220)}px`;
+    if (resizeRaf !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(resizeRaf);
+    }
+    if (typeof requestAnimationFrame !== "function") {
+      textareaEl.style.height = "auto";
+      textareaEl.style.height = `${Math.min(textareaEl.scrollHeight, 220)}px`;
+      return;
+    }
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = null;
+      if (!textareaEl) return;
+      textareaEl.style.height = "auto";
+      textareaEl.style.height = `${Math.min(textareaEl.scrollHeight, 220)}px`;
+    });
   }
 
   $effect(() => {
     const id = threadId;
     text = appStore.draftsByThread[id] ?? "";
+    attachments = appStore.draftAttachmentsByThread[id]
+      ? [...appStore.draftAttachmentsByThread[id]]
+      : [];
     historyIndex = -1;
-    queueMicrotask(() => resizeTextarea());
   });
 
   $effect(() => {
-    void text.length;
-    queueMicrotask(() => resizeTextarea());
+    void appStore.settings.activeProject;
+    atCache.clear();
+  });
+
+  $effect(() => {
+    void text;
+    scheduleResizeTextarea();
+  });
+
+  $effect(() => {
+    if (!slashOpen) return;
+    return registerEscapeHandler("composer-slash", () => {
+      slashOpen = false;
+    });
+  });
+
+  $effect(() => {
+    if (!atOpen) return;
+    return registerEscapeHandler("composer-at", () => {
+      atOpen = false;
+      atLoading = false;
+    });
+  });
+
+  $effect(() => {
+    if (!openMenu) return;
+    return registerEscapeHandler("composer-menu", () => {
+      openMenu = null;
+    });
+  });
+
+  $effect(() => {
+    return () => {
+      if (atTimer) clearTimeout(atTimer);
+      if (resizeRaf !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(resizeRaf);
+      }
+    };
   });
 
   $effect(() => {
@@ -96,13 +160,13 @@
   function syncDraft(value: string): void {
     text = value;
     appStore.draftsByThread[threadId] = value;
-    resizeTextarea();
 
     const trimmed = value.trim();
     if (trimmed.startsWith("/") && !trimmed.includes(" ") && !value.includes("\n")) {
       slashOpen = true;
       slashSelectedIdx = 0;
       atOpen = false;
+      atLoading = false;
       return;
     }
     slashOpen = false;
@@ -117,18 +181,39 @@
       atSelectedIdx = 0;
       if (atTimer) clearTimeout(atTimer);
       const q = atQuery;
+      const cacheKey = `${appStore.settings.activeProject ?? ""}\0${q}`;
+      const cached = atCache.get(cacheKey);
+      if (cached) {
+        atFiles = cached;
+        atLoading = false;
+        return;
+      }
+      atLoading = true;
       const mySeq = ++atSeq;
       atTimer = setTimeout(() => {
         void (async () => {
-          const files = await appStore.fuzzyFileSearch(q || ".", `fuzzy-${mySeq}`);
-          if (mySeq === atSeq) {
-            atFiles = files.slice(0, 8);
+          try {
+            const files = await appStore.fuzzyFileSearch(q || ".", `fuzzy-${mySeq}`);
+            const sliced = files.slice(0, 8);
+            if (atCache.size >= MAX_AT_CACHE_ENTRIES) {
+              const oldest = atCache.keys().next().value;
+              if (oldest !== undefined) atCache.delete(oldest);
+            }
+            atCache.set(cacheKey, sliced);
+            if (mySeq === atSeq) {
+              atFiles = sliced;
+            }
+          } finally {
+            if (mySeq === atSeq) {
+              atLoading = false;
+            }
           }
         })();
       }, 110);
     } else {
       atOpen = false;
       atQuery = "";
+      atLoading = false;
     }
   }
 
@@ -142,7 +227,7 @@
       appStore.draftsByThread[threadId] = next;
     }
     if (!attachments.some((a) => a.path === path && a.kind === kind)) {
-      attachments = [...attachments, { kind, path, name: label }];
+      setAttachments([...attachments, { kind, path, name: label }]);
     }
     atOpen = false;
     atQuery = "";
@@ -153,7 +238,6 @@
     slashOpen = false;
     text = "";
     appStore.draftsByThread[threadId] = "";
-    resizeTextarea();
     item.run();
   }
 
@@ -163,7 +247,7 @@
       filters: [{ name: "Audio", extensions: ["wav", "mp3", "m4a", "ogg", "webm"] }],
     });
     if (typeof selected === "string" && selected.length > 0) {
-      attachments = [...attachments, { kind: "localAudio", path: selected, name: basename(selected) }];
+      setAttachments([...attachments, { kind: "localAudio", path: selected, name: basename(selected) }]);
     }
   }
 
@@ -180,10 +264,11 @@
         attachments = [];
         historyIndex = -1;
         delete appStore.draftsByThread[targetDraftKey];
+        delete appStore.draftAttachmentsByThread[targetDraftKey];
         if (targetDraftKey === "__draft__" && appStore.activeThread) {
           appStore.draftsByThread[appStore.activeThread.summary.id] = "";
+          delete appStore.draftAttachmentsByThread[appStore.activeThread.summary.id];
         }
-        queueMicrotask(() => resizeTextarea());
       }
     } finally {
       submitting = false;
@@ -322,9 +407,10 @@
     });
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
-    for (const p of paths) {
-      attachments = [...attachments, { kind: "localImage", path: p, name: basename(p) }];
-    }
+    setAttachments([
+      ...attachments,
+      ...paths.map((p) => ({ kind: "localImage" as const, path: p, name: basename(p) })),
+    ]);
   }
 
   async function pickFileMention(): Promise<void> {
@@ -334,13 +420,14 @@
     });
     if (!selected) return;
     const paths = Array.isArray(selected) ? selected : [selected];
-    for (const p of paths) {
-      attachments = [...attachments, { kind: "mention", path: p, name: basename(p) }];
-    }
+    setAttachments([
+      ...attachments,
+      ...paths.map((p) => ({ kind: "mention" as const, path: p, name: basename(p) })),
+    ]);
   }
 
   function removeAttachment(idx: number): void {
-    attachments = attachments.filter((_, i) => i !== idx);
+    setAttachments(attachments.filter((_, i) => i !== idx));
   }
 
   function toggleMenu(menu: MenuKind): void {
@@ -401,8 +488,11 @@
       </div>
     {/if}
 
-    {#if atOpen && (matchingSkills.length > 0 || atFiles.length > 0)}
+    {#if atOpen && (atLoading || matchingSkills.length > 0 || atFiles.length > 0)}
       <div class="dropdown-menu autocomplete-popover" role="listbox" aria-label="Files and skills">
+        {#if atLoading && matchingSkills.length === 0 && atFiles.length === 0}
+          <div class="at-status-row" role="status">Searching workspace files...</div>
+        {/if}
         {#each matchingSkills as sk, idx}
           <button
             type="button"
@@ -1053,5 +1143,10 @@
     .pill-prefix {
       display: none;
     }
+  }
+  .at-status-row {
+    padding: 8px 10px;
+    font-size: var(--text-xs);
+    color: var(--text-muted);
   }
 </style>

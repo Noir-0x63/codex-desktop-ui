@@ -4,6 +4,7 @@
   import Sidebar from "./lib/components/Sidebar.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import { appStore } from "./lib/stores/app.svelte";
+  import { dismissTopEscapeHandler } from "./lib/utils/escapeStack";
 
   let activityPanelPromise: Promise<typeof import("./lib/components/ActivityPanel.svelte")> | null = null;
   let commandPalettePromise: Promise<typeof import("./lib/components/CommandPalette.svelte")> | null = null;
@@ -110,6 +111,10 @@
       return;
     }
     if (event.key === "Escape") {
+      if (dismissTopEscapeHandler()) {
+        event.preventDefault();
+        return;
+      }
       if (appStore.mediaPreview) {
         appStore.mediaPreview = null;
       } else if (appStore.commandPaletteOpen) {
